@@ -1,0 +1,125 @@
+// Backend de démonstration : tout est stocké dans le localStorage du navigateur.
+import { DEFAULT_BAREME } from './bareme.js';
+
+const KEY = 'carnet-demo-v2';
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
+const iso = (d) => d.toLocaleDateString('sv-SE');
+
+function seed() {
+  const admin = { id: uid(), email: 'claire.dumont@etude.demo', full_name: 'Claire Dumont', role: 'admin', vehicle: 'Peugeot 3008', fiscal_hp: 6, electric: false, active: true, status: 'active' };
+  const a1 = { id: uid(), email: 'karim.agent@etude.demo', full_name: 'Karim Benali', role: 'agent', vehicle: 'Renault Clio', fiscal_hp: 4, electric: false, active: true, status: 'active' };
+  const a2 = { id: uid(), email: 'julie.agent@etude.demo', full_name: 'Julie Lefebvre', role: 'agent', vehicle: 'Peugeot e-208', fiscal_hp: 3, electric: true, active: true, status: 'active' };
+
+  // Quelques tournées terminées sur les deux derniers mois, pour le rapport.
+  const tours = [];
+  const now = new Date();
+  const cities = ['Roubaix', 'Tourcoing', 'Lille', 'Villeneuve-d\'Ascq', 'Wattrelos', 'Croix', 'Lambersart'];
+  for (let back = 1; back <= 40; back++) {
+    const d = new Date(now); d.setDate(now.getDate() - back);
+    if (d.getDay() === 0 || d.getDay() === 6) continue;
+    for (const agent of [a1, a2]) {
+      if ((back + (agent === a1 ? 0 : 1)) % 3 === 0) continue;
+      const km = Math.round((35 + ((back * 17 + agent.fiscal_hp * 7) % 60)) * 10) / 10;
+      const n = 5 + (back % 5);
+      tours.push({
+        id: uid(), agent_id: agent.id, created_by: admin.id, tour_date: iso(d), status: 'done',
+        options: { demo: true, cities: cities.slice(back % 4, back % 4 + 3) },
+        planned_km: Math.round(km * 0.92 * 10) / 10, planned_min: Math.round(km * 2.1),
+        tracked_km: km, validated_km: back > 12 ? km : null, validation_note: '',
+        started_at: new Date(d.setHours(8, 30)).toISOString(), ended_at: new Date(d.setHours(16, 45)).toISOString(),
+        last_position: null, stops_count: n, stops_done: n - (back % 2), created_at: d.toISOString(),
+        route_geojson: null, track: [],
+      });
+    }
+  }
+  return {
+    profiles: [admin, a1, a2],
+    settings: {
+      id: 1,
+      office_name: 'Étude de démonstration',
+      office_title: 'Commissaire de justice',
+      office_label: 'Place du Général de Gaulle 59800 Lille',
+      office_lat: 50.636895, office_lon: 3.0636,
+      bareme: DEFAULT_BAREME,
+    },
+    tours,
+    stops: [],
+    currentUserId: null,
+  };
+}
+
+export function createLocalBackend() {
+  let db = JSON.parse(localStorage.getItem(KEY) || 'null');
+  if (!db) { db = seed(); localStorage.setItem(KEY, JSON.stringify(db)); }
+  const save = () => localStorage.setItem(KEY, JSON.stringify(db));
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const strip = ({ route_geojson, track, ...rest }) => rest;
+  const tick = () => new Promise((r) => setTimeout(r, 30));
+
+  return {
+    mode: 'demo',
+
+    // ----- Démo -----
+    demoUsers() { return clone(db.profiles.filter((p) => p.active)); },
+    async demoLogin(id) { db.currentUserId = id; save(); },
+    demoReset() { localStorage.removeItem(KEY); },
+
+    // ----- Authentification -----
+    async currentProfile() { await tick(); return clone(db.profiles.find((p) => p.id === db.currentUserId) || null); },
+    async signIn() { throw new Error('En mode démo, choisissez un profil.'); },
+    async signOut() { db.currentUserId = null; save(); },
+    async resetPassword() {},
+    async setPassword() {},
+
+    // ----- Utilisateurs -----
+    async listProfiles() { return clone(db.profiles).sort((a, b) => a.full_name.localeCompare(b.full_name)); },
+    async updateProfile(id, patch) {
+      const p = db.profiles.find((x) => x.id === id);
+      Object.assign(p, patch); save(); return clone(p);
+    },
+    async invite({ email, full_name, role, fiscal_hp, vehicle, electric }) {
+      if (db.profiles.some((p) => p.email.toLowerCase() === email.toLowerCase())) throw new Error('Cette adresse e-mail est déjà enregistrée.');
+      const p = { id: uid(), email, full_name, role: role === 'admin' ? 'admin' : 'agent', fiscal_hp: Number(fiscal_hp) || 5, vehicle: vehicle || '', electric: !!electric, active: true, status: 'invited' };
+      db.profiles.push(p); save();
+      return { ok: true, id: p.id, demo: true };
+    },
+
+    // ----- Paramètres -----
+    async getSettings() { return clone(db.settings); },
+    async saveSettings(patch) { Object.assign(db.settings, patch); save(); return clone(db.settings); },
+
+    // ----- Tournées -----
+    async listTours({ agentId, from, to, status } = {}) {
+      await tick();
+      const st = status ? (Array.isArray(status) ? status : [status]) : null;
+      return clone(db.tours
+        .filter((t) => (!agentId || t.agent_id === agentId) && (!from || t.tour_date >= from) && (!to || t.tour_date <= to) && (!st || st.includes(t.status)))
+        .sort((a, b) => (b.tour_date + b.created_at).localeCompare(a.tour_date + a.created_at))
+        .map(strip));
+    },
+    async getTour(id) {
+      const t = db.tours.find((x) => x.id === id);
+      if (!t) throw new Error('Tournée introuvable');
+      return clone({ ...t, stops: db.stops.filter((s) => s.tour_id === id).sort((a, b) => a.position - b.position) });
+    },
+    async createTour(tour, stops) {
+      const t = { id: uid(), created_at: new Date().toISOString(), tracked_km: null, validated_km: null, validation_note: '', started_at: null, ended_at: null, last_position: null, track: [], ...tour };
+      db.tours.push(t);
+      stops.forEach((s, i) => db.stops.push({ id: uid(), status: 'pending', checked_at: null, check_lat: null, check_lon: null, note: '', ...s, tour_id: t.id, position: i }));
+      save(); return clone(strip(t));
+    },
+    async updateTour(id, patch) {
+      const t = db.tours.find((x) => x.id === id);
+      Object.assign(t, patch); save(); return clone(strip(t));
+    },
+    async updateStop(id, patch) {
+      const s = db.stops.find((x) => x.id === id);
+      Object.assign(s, patch); save(); return clone(s);
+    },
+    async deleteTour(id) {
+      db.tours = db.tours.filter((t) => t.id !== id);
+      db.stops = db.stops.filter((s) => s.tour_id !== id);
+      save();
+    },
+  };
+}
