@@ -76,12 +76,12 @@ function drawTour(m, { start, stops, routeGeo, track, roundtrip }) {
   const bounds = [];
   if (routeGeo?.coordinates?.length) {
     const ll = routeGeo.coordinates.map(([lon, lat]) => [lat, lon]);
-    L.polyline(ll, { color: '#1c2540', weight: 4, opacity: 0.55, dashArray: '8 8' }).addTo(m);
+    L.polyline(ll, { color: '#1a2e4a', weight: 4, opacity: 0.55, dashArray: '8 8' }).addTo(m);
     bounds.push(...ll);
   }
   if (track?.length) {
     const ll = track.map((p) => [p[0], p[1]]);
-    L.polyline(ll, { color: '#9b1c31', weight: 4 }).addTo(m);
+    L.polyline(ll, { color: '#e05c3a', weight: 4 }).addTo(m);
     bounds.push(...ll);
   }
   if (start) { L.marker([start.lat, start.lon], { icon: officePin() }).bindPopup(esc(start.label)).addTo(m); bounds.push([start.lat, start.lon]); }
@@ -108,11 +108,12 @@ const S = {
   liveTimer: null,
 };
 const brandName = () => S.settings?.office_name || CONFIG.APP_NAME;
-const brandSub = () => [S.settings?.office_title, 'Tournées'].filter(Boolean).join(' · ');
+const brandSub = () => S.settings?.office_title || CONFIG.APP_TITLE;
 const brandInitials = () => {
   const words = (S.settings?.office_name || '').split(/[\s-]+/).filter((w) => /^[A-ZÀ-Ý]/.test(w) && !/^(Étude|Etude|Maître|Me|SCP|SELARL|SAS)$/i.test(w));
   return words.length ? words.slice(-2).map((w) => w[0]).join('').toUpperCase() : CONFIG.APP_INITIALS;
 };
+const sealHtml = (initials, cls = '') => `<div class="seal ${cls}"><span>${esc(initials)}</span><small>CDJ</small></div>`;
 const office = () => (S.settings?.office_lat ? { label: S.settings.office_label, lat: +S.settings.office_lat, lon: +S.settings.office_lon, kind: 'office' } : null);
 const bareme = () => S.settings?.bareme || DEFAULT_BAREME;
 const profile = (id) => S.profiles.find((p) => p.id === id);
@@ -159,8 +160,9 @@ function renderLogin(message) {
   document.body.className = 'auth';
   $('#app').innerHTML = `
     <div class="auth-card">
-      <div class="seal big">${esc(CONFIG.APP_INITIALS)}</div>
+      ${sealHtml(CONFIG.APP_INITIALS, 'big')}
       <h1>${esc(CONFIG.APP_NAME)}</h1>
+      <p class="auth-title">${esc(CONFIG.APP_TITLE)}</p>
       <p class="muted">Gestion des tournées</p>
       ${message ? `<p class="alert">${esc(message)}</p>` : ''}
       ${demo ? `
@@ -198,7 +200,7 @@ function renderSetPassword() {
   document.body.className = 'auth';
   $('#app').innerHTML = `
     <div class="auth-card">
-      <div class="seal big">${esc(CONFIG.APP_INITIALS)}</div>
+      ${sealHtml(CONFIG.APP_INITIALS, 'big')}
       <h1>Bienvenue ${esc(S.me.full_name || '')}</h1>
       <p class="muted">Choisissez votre mot de passe pour accéder à l’application des tournées.</p>
       <form id="pw" class="stack">
@@ -233,7 +235,7 @@ function renderShell() {
   $('#app').innerHTML = `
     <header class="top">
       <div class="brand">
-        <div class="seal">${esc(brandInitials())}</div>
+        ${sealHtml(brandInitials())}
         <div><div class="brand-name">${esc(brandName())}</div><div class="brand-sub">${esc(brandSub())}</div></div>
       </div>
       <div class="who">
@@ -405,7 +407,7 @@ function viewActive(view) {
   drawTour(m, { start: opts.start, stops: t.stops, routeGeo: t.route_geojson, roundtrip: opts.roundtrip });
   live = {
     map: m,
-    track: L.polyline((S.tracker?.points || []).map((p) => [p[0], p[1]]), { color: '#9b1c31', weight: 4 }).addTo(m),
+    track: L.polyline((S.tracker?.points || []).map((p) => [p[0], p[1]]), { color: '#e05c3a', weight: 4 }).addTo(m),
     me: null,
     nxt,
     arrivedNotified: false,
@@ -544,7 +546,7 @@ async function viewPlanner(view) {
         <button class="btn" id="p-bulk-go">Ajouter ces adresses</button>
       </details>
 
-      ${P.fromOffice && off ? `<div class="office-line"><span class="pin office">⌂</span> Départ : <b>Étude</b> · ${esc(off.label)}</div>` : ''}
+      ${P.fromOffice && off ? `<div class="office-line"><span class="pin office">⌂</span><span>Départ : <b>Étude</b> · ${esc(off.label)}</span></div>` : ''}
       <ol class="stops editable" id="p-list">${P.visits.map((v, i) => `
         <li>
           <span class="pin">${i + 1}</span>

@@ -1,4 +1,4 @@
-# Carnet de route — gestion des tournées
+# Tournées — Maître Rokia ADJAGBA, Commissaire de Justice
 
 Application web installable (PWA) pour la gestion des tournées des agents :
 
@@ -63,7 +63,7 @@ Ces règles sont appliquées **côté base** (RLS + triggers), pas seulement dan
 - **Barème** : valeurs du barème fiscal publié (revenus 2024, reconduit pour 2025). À vérifier chaque année et à mettre à jour dans Administration → Paramètres. L’indemnité du mois = barème(cumul annuel fin de mois) − barème(cumul début de mois), si bien que le total annuel correspond exactement au barème.
 - **Serveur d’itinéraire** : le serveur public de démonstration OSRM n’est pas destiné à un usage intensif ; pour la production, prévoir une instance OSRM hébergée ou un fournisseur (OpenRouteService, GraphHopper…) et changer `OSRM_URL`.
 - **RGPD** : la géolocalisation des salariés est encadrée (information préalable des agents, finalité limitée au calcul des frais, pas de suivi hors tournée — d’où le bouton « pause » —, durée de conservation à définir, mention au registre des traitements). Voir les recommandations de la CNIL sur la géolocalisation des véhicules des salariés.
-- **Identité de l’étude** : le nom, le sous-titre et l’adresse de l’étude se saisissent dans Administration → Paramètres. Ils sont stockés en base et ne s’affichent qu’aux utilisateurs connectés : le site public reste neutre (« Carnet de route ») et n’est pas indexé par les moteurs de recherche.
+- **Identité de l’étude** : nom, sous-titre et adresse de l’étude sont préremplis (Maître Rokia ADJAGBA, 867 avenue de la République, Marcq-en-Barœul) et modifiables dans Administration → Paramètres. Le site de l’étude mentionne aussi le 8 place Lisfranc : à confirmer. Le site n’est pas indexé par les moteurs de recherche.
 
 ## Structure
 

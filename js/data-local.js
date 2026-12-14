@@ -1,12 +1,12 @@
 // Backend de démonstration : tout est stocké dans le localStorage du navigateur.
 import { DEFAULT_BAREME } from './bareme.js';
 
-const KEY = 'carnet-demo-v2';
+const KEY = 'carnet-demo-v3';
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
 const iso = (d) => d.toLocaleDateString('sv-SE');
 
 function seed() {
-  const admin = { id: uid(), email: 'claire.dumont@etude.demo', full_name: 'Claire Dumont', role: 'admin', vehicle: 'Peugeot 3008', fiscal_hp: 6, electric: false, active: true, status: 'active' };
+  const admin = { id: uid(), email: 'r.adjagba@etude.demo', full_name: 'Rokia Adjagba', role: 'admin', vehicle: 'Peugeot 3008', fiscal_hp: 6, electric: false, active: true, status: 'active' };
   const a1 = { id: uid(), email: 'karim.agent@etude.demo', full_name: 'Karim Benali', role: 'agent', vehicle: 'Renault Clio', fiscal_hp: 4, electric: false, active: true, status: 'active' };
   const a2 = { id: uid(), email: 'julie.agent@etude.demo', full_name: 'Julie Lefebvre', role: 'agent', vehicle: 'Peugeot e-208', fiscal_hp: 3, electric: true, active: true, status: 'active' };
 
@@ -36,10 +36,10 @@ function seed() {
     profiles: [admin, a1, a2],
     settings: {
       id: 1,
-      office_name: 'Étude de démonstration',
-      office_title: 'Commissaire de justice',
-      office_label: 'Place du Général de Gaulle 59800 Lille',
-      office_lat: 50.636895, office_lon: 3.0636,
+      office_name: 'Maître Rokia ADJAGBA',
+      office_title: 'Commissaire de Justice',
+      office_label: '867 Avenue de la République 59700 Marcq-en-Barœul',
+      office_lat: 50.659625, office_lon: 3.092263,
       bareme: DEFAULT_BAREME,
     },
     tours,

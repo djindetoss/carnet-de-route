@@ -90,9 +90,9 @@ create table if not exists public.settings (
   bareme       jsonb,
   updated_at   timestamptz default now()
 );
--- Le nom et l'adresse de l'étude se renseignent ensuite dans Administration → Paramètres.
-insert into public.settings (id, bareme)
-values (1, '{
+insert into public.settings (id, office_name, office_title, office_label, office_lat, office_lon, bareme)
+values (1, 'Maître Rokia ADJAGBA', 'Commissaire de Justice',
+  '867 Avenue de la République 59700 Marcq-en-Barœul', 50.659625, 3.092263, '{
   "label": "Barème fiscal voitures (BOFiP)", "year": 2025, "electric_bonus": 0.2,
   "rows": [
     {"cv": 3, "a1": 0.529, "a2": 0.316, "b2": 1065, "a3": 0.370},

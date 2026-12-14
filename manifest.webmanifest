@@ -1,11 +1,11 @@
 {
-  "name": "Carnet de route",
+  "name": "Tournées — Maître Rokia ADJAGBA, Commissaire de Justice",
   "short_name": "Tournées",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f4f2ee",
-  "theme_color": "#1c2540",
+  "background_color": "#f0f2f5",
+  "theme_color": "#1a2e4a",
   "lang": "fr",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },

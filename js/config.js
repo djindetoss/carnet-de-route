@@ -8,10 +8,10 @@ export const CONFIG = {
   // pour la production, héberger OSRM ou utiliser un fournisseur équivalent.
   OSRM_URL: 'https://router.project-osrm.org',
 
-  // Nom neutre affiché avant connexion. Le nom de l'étude est stocké en base
-  // (Administration → Paramètres) et n'apparaît qu'après connexion.
-  APP_NAME: 'Carnet de route',
-  APP_INITIALS: 'CR',
+  // Identité de l'étude (valeurs par défaut ; modifiables dans Administration → Paramètres).
+  APP_NAME: 'Maître Rokia ADJAGBA',
+  APP_TITLE: 'Commissaire de Justice',
+  APP_INITIALS: 'RA',
 
   // Rayon (mètres) sous lequel l'agent est considéré « arrivé » à une adresse.
   ARRIVAL_RADIUS_M: 150,
