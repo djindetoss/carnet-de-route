@@ -1413,7 +1413,20 @@ async function adminSettings() {
 
 // ---------------------------------------------------------------- lancement
 window.addEventListener('beforeunload', () => { if (S.tracker?.running) flushTrack(); });
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// Mise à jour automatique : dès qu'une nouvelle version est publiée, l'app se recharge
+// (sauf pendant une tournée en cours, pour ne pas interrompre le suivi GPS : elle s'appliquera ensuite).
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    if (S.tracker) { toast('Nouvelle version disponible : elle s’appliquera à la prochaine ouverture de l’application.', 'ok'); return; }
+    reloading = true; location.reload();
+  });
+}
 boot().catch((e) => { console.error(e); $('#app').innerHTML = `<div class="auth-card"><h1>Erreur</h1><p>${esc(e.message)}</p></div>`; });
 
 export { rowFor }; // (utilisé pour les tests manuels dans la console)
