@@ -288,3 +288,6 @@ fieldset.options select { margin-top: .2rem; }
 #print-sheet .ps-foot { margin-top: 18px; font-size: 8pt; color: #718096; }
 #print-sheet .ps-table { font-size: 9pt; }
 #print-sheet .ps-table th:nth-child(2) { min-width: 26mm; }
+.nav-pref { margin: -.2rem 0 .7rem; font-size: .85rem; }
+.nav-pref summary { cursor: pointer; color: var(--muted); }
+.nav-pref[open] { display: grid; gap: .5rem; background: var(--soft); border-radius: 10px; padding: .6rem .7rem; }

@@ -347,6 +347,23 @@ async function flushTrack() {
 }
 
 let live = null; // références de la vue active
+
+// Application de guidage préférée (mémorisée sur l'appareil) et ouverture automatique.
+const NAV_APPS = { waze: 'Waze', google: 'Google Maps', apple: 'Plans (Apple)' };
+const navPref = () => ({
+  app: NAV_APPS[localStorage.getItem('nav-app')] ? localStorage.getItem('nav-app') : 'waze',
+  auto: localStorage.getItem('nav-auto') !== '0',
+});
+function navButtons(links) {
+  const { app } = navPref();
+  const order = [app, ...Object.keys(NAV_APPS).filter((k) => k !== app)];
+  return `<div class="nav-links">${order.map((k, i) => `<a class="btn ${i === 0 ? 'primary' : ''}" href="${links[k]}" target="_blank" rel="noopener">${i === 0 ? '➤ ' : ''}${NAV_APPS[k].replace(' (Apple)', '')}</a>`).join('')}</div>`;
+}
+function openNav(p) {
+  if (!p) return;
+  const url = geo.navLinks(p)[navPref().app];
+  window.open(url, '_blank', 'noopener');
+}
 function nextStop(t) { return t.stops.find((s) => s.status === 'pending'); }
 
 function viewActive(view) {
@@ -377,11 +394,14 @@ function viewActive(view) {
         <h3>${esc(nxt.label)}</h3>
         ${nxt.ref ? `<div class="muted">Réf. dossier : ${esc(nxt.ref)}</div>` : ''}
         <div class="dist" id="dist"></div>
-        <div class="nav-links">
-          <a class="btn" href="${links.google}" target="_blank" rel="noopener">Google Maps</a>
-          <a class="btn" href="${links.waze}" target="_blank" rel="noopener">Waze</a>
-          <a class="btn" href="${links.apple}" target="_blank" rel="noopener">Plans</a>
-        </div>
+        ${navButtons(links)}
+        <details class="nav-pref">
+          <summary>Guidage : ${NAV_APPS[navPref().app]}${navPref().auto ? ' · ouverture automatique' : ''}</summary>
+          <label>Application de guidage
+            <select id="nav-app">${Object.entries(NAV_APPS).map(([k, v]) => `<option value="${k}" ${k === navPref().app ? 'selected' : ''}>${v}</option>`).join('')}</select>
+          </label>
+          <label class="check"><input type="checkbox" id="nav-auto" ${navPref().auto ? 'checked' : ''}> Lancer le guidage vers l’adresse suivante dès qu’une adresse est cochée</label>
+        </details>
         <textarea id="stop-note" rows="2" placeholder="Note de passage (facultatif)">${esc(nxt.note || '')}</textarea>
         <div class="check-actions">
           <button class="btn ok big" data-check="done">✓ Visite effectuée</button>
@@ -390,7 +410,7 @@ function viewActive(view) {
         </div>` : `
         <h3>Toutes les adresses ont été traitées</h3>
         ${end ? `<p>Arrivée · ${placeName(end)} : ${esc(end.label)}</p>
-        <div class="nav-links"><a class="btn" href="${links.google}" target="_blank" rel="noopener">Google Maps</a><a class="btn" href="${links.waze}" target="_blank" rel="noopener">Waze</a><a class="btn" href="${links.apple}" target="_blank" rel="noopener">Plans</a></div>` : ''}
+        ${navButtons(links)}` : ''}
         <p class="muted">Terminez la tournée une fois arrivé pour enregistrer la distance parcourue.</p>`}
     </section>
 
@@ -424,6 +444,8 @@ function viewActive(view) {
   onTrackUpdate(S.tracker);
 
   $$('[data-check]', view).forEach((b) => b.addEventListener('click', () => guard(() => checkStop(nxt, b.dataset.check), b)));
+  $('#nav-app', view)?.addEventListener('change', (e) => { localStorage.setItem('nav-app', e.target.value); go('tournee'); });
+  $('#nav-auto', view)?.addEventListener('change', (e) => { localStorage.setItem('nav-auto', e.target.checked ? '1' : '0'); go('tournee'); });
   $$('[data-undo]', view).forEach((b) => b.addEventListener('click', () => guard(() => undoStop(b.dataset.undo), b)));
   $$('[data-jump]', view).forEach((b) => b.addEventListener('click', () => jumpTo(b.dataset.jump)));
   $('#finish').addEventListener('click', (e) => guard(() => finishTour(), e.target));
@@ -465,7 +487,13 @@ async function checkStop(stop, status) {
     check_lon: pos?.lon ?? null,
     note: $('#stop-note')?.value?.trim() || '',
   };
-  Object.assign(stop, await api.updateStop(stop.id, patch));
+  // L'enregistrement part tout de suite ; le guidage s'ouvre pendant le même appui
+  // (sinon le téléphone bloque l'ouverture d'une autre application).
+  const saving = api.updateStop(stop.id, patch);
+  const t = S.activeTour, o = t.options || {};
+  const following = t.stops.find((x) => x.status === 'pending' && x !== stop) || o.end || (o.roundtrip ? o.start : null);
+  if (navPref().auto && following) openNav(following);
+  Object.assign(stop, await saving);
   await syncTourCounters();
   toast(status === 'done' ? 'Visite enregistrée' : `Adresse marquée « ${STATUS[status].label} »`, 'ok');
   go('tournee');
