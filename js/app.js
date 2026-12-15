@@ -1033,8 +1033,8 @@ async function statementData(agentId, ym) {
     ],
     amountLabel: `Indemnité du mois${M.unvalidated ? ' (provisoire)' : ''}`, amount: fmtEur(M.amount),
     notes: [
-      ...(M.unvalidated ? [`${M.unvalidated} tournée(s) en attente de validation : montant provisoire, calculé sur les kilomètres GPS (à défaut prévus).`] : []),
-      "Indemnité du mois = barème(cumul annuel en fin de mois) - barème(cumul annuel en début de mois). Km retenus = km validés par l'étude, à défaut km GPS, à défaut km prévus.",
+      ...(M.unvalidated ? [`${M.unvalidated} tournée(s) en attente de validation par l'étude : montant provisoire.`] : []),
+      "Indemnité du mois = barème(cumul annuel en fin de mois) - barème(cumul annuel en début de mois).",
     ],
     generated: `Document généré le ${new Date().toLocaleDateString('fr-FR')} à ${fmtTime(new Date())}.`,
     fileName: `Releve-km-${p.full_name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '-')}-${ym}.pdf`,
@@ -1095,8 +1095,8 @@ async function printStatement(agentId, ym) {
       <tr><th>Barème appliqué (${esc(B.label)} ${esc(B.year)}, ${row.cv} CV${row.cv === 7 ? ' et +' : ''})</th><td class="r small">≤ 5 000 km : d × ${row.a1} · 5 001–20 000 km : d × ${row.a2} + ${row.b2} · &gt; 20 000 km : d × ${row.a3}${p.electric ? ` · +${Math.round((B.electric_bonus || 0) * 100)} % électrique` : ''}</td></tr>
       <tr class="total"><th>Indemnité du mois${M.unvalidated ? ' (provisoire)' : ''}</th><td class="r">${fmtEur(M.amount)}</td></tr>
     </table>
-    ${M.unvalidated ? `<p class="ps-note">${M.unvalidated} tournée(s) en attente de validation : montant provisoire, calculé sur les kilomètres GPS (à défaut prévus).</p>` : ''}
-    <p class="ps-note">Indemnité du mois = barème(cumul annuel en fin de mois) − barème(cumul annuel en début de mois). Km retenus = km validés par l’étude, à défaut km GPS, à défaut km prévus.</p>
+    ${M.unvalidated ? `<p class="ps-note">${M.unvalidated} tournée(s) en attente de validation par l’étude : montant provisoire.</p>` : ''}
+    <p class="ps-note">Indemnité du mois = barème(cumul annuel en fin de mois) − barème(cumul annuel en début de mois).</p>
     <div class="ps-sign">
       <div><b>L’agent</b><span>Date et signature</span></div>
       <div><b>Pour l’étude</b><span>Date, signature et cachet</span></div>
