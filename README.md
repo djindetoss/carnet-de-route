@@ -21,7 +21,7 @@ Puis ouvrir http://localhost:8765. Le bouton « Simuler le trajet (démo) » fai
 
 ### 1. Projet Supabase
 1. Créer un projet sur https://supabase.com (région UE, ex. Paris/Francfort).
-2. **SQL Editor** → coller et exécuter [`supabase/schema.sql`](supabase/schema.sql).
+2. **SQL Editor** → coller et exécuter [`supabase/migrations/20261215000000_init.sql`](supabase/migrations/20261215000000_init.sql) (ou `supabase db push`).
 3. **Authentication → Sign In / Providers** : désactiver « Allow new users to sign up » (accès uniquement sur invitation).
 4. **Authentication → URL Configuration** : *Site URL* = l’URL de l’application ; ajouter la même URL dans *Redirect URLs*.
 5. **Authentication → Emails** : traduire les modèles « Invite user » et « Reset password » en français. Pour un envoi fiable, configurer un SMTP (Brevo, OVH, etc.) : le SMTP par défaut de Supabase est limité à quelques e-mails par heure.
@@ -74,7 +74,7 @@ js/geo.js                    adresses (BAN), optimisation, itinéraires (OSRM), 
 js/bareme.js                 barème kilométrique
 js/data-supabase.js          accès aux données (production)
 js/data-local.js             accès aux données (démo)
-supabase/schema.sql          tables, droits (RLS), triggers
+supabase/migrations/        tables, droits (RLS), triggers
 supabase/functions/invite-agent  invitation des agents (Edge Function)
 sw.js, manifest.webmanifest  installation sur téléphone
 ```

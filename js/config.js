@@ -1,8 +1,8 @@
 // Configuration de l'application.
 // Laisser SUPABASE_URL vide pour lancer le MODE DÉMO (données stockées dans le navigateur).
 export const CONFIG = {
-  SUPABASE_URL: '',        // ex. 'https://xxxxxxxx.supabase.co'
-  SUPABASE_ANON_KEY: '',   // clé "anon public" (Project Settings → API)
+  SUPABASE_URL: 'https://kdzlcrgolbwlszmnfwni.supabase.co',        // ex. 'https://xxxxxxxx.supabase.co'
+  SUPABASE_ANON_KEY: 'sb_publishable_iwcDz507gHHaDfVuCWIkfQ_2vRN9k8X',   // clé "anon public" (Project Settings → API)
 
   // Moteur d'itinéraire. Le serveur de démo OSRM convient pour un petit volume ;
   // pour la production, héberger OSRM ou utiliser un fournisseur équivalent.
