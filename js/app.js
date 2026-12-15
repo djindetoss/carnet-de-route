@@ -138,7 +138,7 @@ async function boot() {
   api = await createBackend(CONFIG);
   try { S.me = await api.currentProfile(); } catch (e) { console.error(e); S.me = null; }
 
-  if (S.me && AUTH_INTENT && ['invite', 'recovery'].includes(AUTH_INTENT) && !sessionStorage.getItem('pw-set')) return renderSetPassword();
+  if (S.me && AUTH_INTENT && ['invite', 'recovery', 'magiclink'].includes(AUTH_INTENT) && !sessionStorage.getItem('pw-set')) return renderSetPassword();
   if (!S.me) return renderLogin();
   if (!S.me.active) {
     await api.signOut();
@@ -894,12 +894,12 @@ async function adminUsers() {
         <td>${p.role === 'admin' ? 'Admin' : 'Agent'}</td>
         <td>${esc(p.vehicle || '—')}<br><small class="muted">${p.fiscal_hp} CV${p.electric ? ' · élec.' : ''}</small></td>
         <td>${!p.active ? 'Désactivé' : p.status === 'invited' ? 'Invité' : 'Actif'}</td>
-        <td><button class="btn sm" data-edit="${p.id}">Modifier</button></td></tr>`).join('')}
+        <td class="row gap wrap"><button class="btn sm" data-edit="${p.id}">Modifier</button>${p.status === 'invited' && p.active && api.mode !== 'demo' ? `<button class="btn sm ghost" data-resend="${esc(p.email)}" data-name="${esc(p.full_name)}">Renvoyer</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>
 
     <form id="invite" class="invite">
       <h3>Inviter un agent</h3>
-      <p class="muted small">L’agent reçoit un e-mail d’invitation, choisit son mot de passe et accède directement à ses tournées.</p>
+      <p class="muted small">L’agent reçoit un e-mail d’invitation, choisit son mot de passe et accède directement à ses tournées. Si l’e-mail ne peut pas partir, l’application vous donne le lien à lui transmettre.</p>
       <div class="grid2">
         <label>Nom complet<input name="full_name" required></label>
         <label>E-mail<input type="email" name="email" required></label>
@@ -911,6 +911,11 @@ async function adminUsers() {
       <button class="btn primary">Envoyer l’invitation</button>
     </form>`;
   $$('[data-edit]', el).forEach((b) => b.addEventListener('click', () => editUser(b.dataset.edit)));
+  $$('[data-resend]', el).forEach((b) => b.addEventListener('click', () => guard(async () => {
+    const r = await api.invite({ email: b.dataset.resend, resend: true });
+    if (r?.link) showInviteLink(b.dataset.resend, b.dataset.name, r.link);
+    else toast(`Invitation renvoyée à ${b.dataset.resend}`, 'ok');
+  }, b)));
   $('#invite').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -919,10 +924,33 @@ async function adminUsers() {
         full_name: f.get('full_name').trim(), email: f.get('email').trim(), vehicle: f.get('vehicle').trim(),
         fiscal_hp: +f.get('fiscal_hp'), role: f.get('role'), electric: !!f.get('electric'),
       });
-      toast(r?.demo ? 'Agent ajouté (démo : pas d’e-mail envoyé)' : `Invitation envoyée à ${f.get('email')}`, 'ok');
+      if (r?.link) showInviteLink(f.get('email').trim(), f.get('full_name').trim(), r.link);
+      else toast(r?.demo ? 'Agent ajouté (démo : pas d’e-mail envoyé)' : `Invitation envoyée à ${f.get('email')}`, 'ok');
       await adminUsers();
     }, e.submitter);
   });
+}
+
+// Lorsque l'e-mail n'a pas pu partir (quota atteint), l'admin transmet lui-même le lien.
+function showInviteLink(email, name, link) {
+  const first = (name || '').split(' ')[0];
+  const msg = `Bonjour ${first},\n\nVoici votre lien d’accès à l’application des tournées de l’étude. Ouvrez-le sur votre téléphone pour choisir votre mot de passe :\n${link}\n\nCe lien est personnel et à usage unique.`;
+  const md = modal(`
+    <h2>Lien d’invitation</h2>
+    <p>Le compte de <b>${esc(name || email)}</b> est créé, mais l’e-mail n’a pas pu être envoyé automatiquement (limite d’envoi atteinte).
+    Transmettez-lui ce lien vous-même (SMS, WhatsApp ou e-mail) :</p>
+    <textarea readonly rows="4" id="inv-link">${esc(link)}</textarea>
+    <div class="row gap wrap mt">
+      <button class="btn primary" id="inv-copy">Copier le lien</button>
+      ${navigator.share ? '<button class="btn" id="inv-share">Partager…</button>' : ''}
+      <a class="btn" href="mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent('Accès à l’application des tournées')}&body=${encodeURIComponent(msg)}">Envoyer depuis ma messagerie</a>
+    </div>
+    <p class="muted small">Lien personnel et à usage unique, valable 24 heures. S’il expire, utilisez « Renvoyer » dans la liste des agents.</p>`);
+  $('#inv-copy', md).addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(link); } catch { $('#inv-link', md).select(); document.execCommand('copy'); }
+    toast('Lien copié', 'ok');
+  });
+  $('#inv-share', md)?.addEventListener('click', () => navigator.share({ title: 'Accès aux tournées', text: msg }).catch(() => {}));
 }
 
 function editUser(id) {
