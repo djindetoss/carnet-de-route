@@ -1011,15 +1011,18 @@ async function statementData(agentId, ym) {
   const M = agentMonth(tours, p, ym);
   const B = bareme();
   const row = rowFor(p.fiscal_hp, B);
+  const stops = M.inMonth.length ? await api.listStops(M.inMonth.map((t) => t.id)) : [];
+  const STOP_NOTE = { absent: ' (absent)', postponed: ' (reportée)', pending: ' (non traitée)' };
+  const addresses = (t) => stops.filter((x) => x.tour_id === t.id).sort((a, b) => a.position - b.position)
+    .map((x, i) => `${i + 1}. ${x.label}${STOP_NOTE[x.status] || ''}`).join('\n') || '-';
   const trajet = (t) => `${placeName(t.options?.start) || 'Libre'}${t.options?.end ? ` > ${placeName(t.options.end)}` : t.options?.roundtrip ? ' > retour' : ''}`;
   return {
     office: { initials: brandInitials(), name: brandName(), sub: brandSub(), address: office()?.label || '' },
     month: monthLabel(ym),
     agent: { name: p.full_name, email: p.email || '', vehicle: p.vehicle || '-', power: `${p.fiscal_hp} CV${p.electric ? ' - 100 % électrique' : ''}` },
     rows: M.inMonth.map((t) => [
-      new Date(t.tour_date + 'T12:00').toLocaleDateString('fr-FR'), trajet(t), `${t.stops_done ?? 0}/${t.stops_count ?? 0}`,
-      t.planned_km != null ? num(t.planned_km) : '-', t.tracked_km > 0 ? num(t.tracked_km) : '-',
-      t.validated_km != null ? num(t.validated_km) : 'en attente', num(kmRetained(t)),
+      new Date(t.tour_date + 'T12:00').toLocaleDateString('fr-FR'), trajet(t), addresses(t), `${t.stops_done ?? 0}/${t.stops_count ?? 0}`,
+      t.planned_km != null ? num(t.planned_km) : '-', num(kmRetained(t)),
     ]),
     totalLabel: `Total du mois · ${M.inMonth.length} tournée(s)`, totalStops: String(M.stops), totalKm: `${num(M.km)} km`,
     calc: [
@@ -1063,6 +1066,7 @@ async function printStatement(agentId, ym) {
   const M = agentMonth(tours, p, ym);
   const B = bareme();
   const row = rowFor(p.fiscal_hp, B);
+  const D = await statementData(agentId, ym);
   const sheet = document.createElement('div');
   sheet.id = 'print-sheet';
   sheet.innerHTML = `
@@ -1077,17 +1081,13 @@ async function printStatement(agentId, ym) {
       <tr><th>E-mail</th><td>${esc(p.email || '')}</td><th>Puissance fiscale</th><td>${p.fiscal_hp} CV${p.electric ? ' · 100 % électrique' : ''}</td></tr>
     </table>
     <table class="ps-table">
-      <thead><tr><th>Date</th><th>Départ → arrivée</th><th class="r">Adresses</th><th class="r">Km prévus</th><th class="r">Km GPS</th><th class="r">Km validés</th><th class="r">Km retenus</th></tr></thead>
-      <tbody>${M.inMonth.map((t) => `<tr>
-        <td>${new Date(t.tour_date + 'T12:00').toLocaleDateString('fr-FR')}</td>
-        <td>${esc(placeName(t.options?.start) || 'Libre')}${t.options?.end ? ` → ${esc(placeName(t.options.end))}` : t.options?.roundtrip ? ' → retour' : ''}</td>
-        <td class="r">${t.stops_done ?? 0}/${t.stops_count ?? 0}</td>
-        <td class="r">${t.planned_km != null ? num(t.planned_km) : '—'}</td>
-        <td class="r">${t.tracked_km > 0 ? num(t.tracked_km) : '—'}</td>
-        <td class="r">${t.validated_km != null ? num(t.validated_km) : '<i>en attente</i>'}</td>
-        <td class="r"><b>${num(kmRetained(t))}</b></td></tr>`).join('') || '<tr><td colspan="7" class="center">Aucune tournée terminée ce mois-ci.</td></tr>'}
+      <thead><tr><th>Date</th><th>Trajet</th><th>Adresses</th><th class="r">Visites</th><th class="r">Km prévus</th><th class="r">Km retenus</th></tr></thead>
+      <tbody>${D.rows.map((r) => `<tr>
+        <td>${esc(r[0])}</td><td>${esc(r[1])}</td>
+        <td class="ps-addr">${r[2].split('\n').map(esc).join('<br>')}</td>
+        <td class="r">${esc(r[3])}</td><td class="r">${esc(r[4])}</td><td class="r"><b>${esc(r[5])}</b></td></tr>`).join('') || '<tr><td colspan="6" class="center">Aucune tournée terminée ce mois-ci.</td></tr>'}
       </tbody>
-      <tfoot><tr><td colspan="2">Total du mois · ${M.inMonth.length} tournée(s)</td><td class="r">${M.stops}</td><td colspan="3"></td><td class="r"><b>${num(M.km)} km</b></td></tr></tfoot>
+      <tfoot><tr><td colspan="3">Total du mois · ${M.inMonth.length} tournée(s)</td><td class="r">${M.stops}</td><td></td><td class="r"><b>${num(M.km)} km</b></td></tr></tfoot>
     </table>
     <table class="ps-calc">
       <tr><th>Kilomètres cumulés en ${year} avant ce mois</th><td class="r">${num(M.before)} km</td></tr>

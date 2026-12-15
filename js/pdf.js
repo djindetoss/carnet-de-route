@@ -50,14 +50,18 @@ function page(doc, autoTable, d) {
 
   autoTable(doc, {
     startY: doc.lastAutoTable.finalY + 5, margin: { left: M, right: M }, theme: 'plain',
-    head: [['Date', 'Trajet', 'Adresses', 'Km prévus', 'Km GPS', 'Km validés', 'Km retenus']],
-    body: d.rows.length ? d.rows.map((r) => r.map(T)) : [[{ content: 'Aucune tournée terminée ce mois-ci.', colSpan: 7, styles: { halign: 'center', textColor: MUTED } }]],
-    foot: [[{ content: T(d.totalLabel), colSpan: 2 }, T(d.totalStops), '', '', '', T(d.totalKm)]],
-    styles: { font: 'helvetica', fontSize: 8.5, textColor: NAVY, cellPadding: 1.6, lineColor: LINE, lineWidth: { bottom: 0.2 } },
+    rowPageBreak: 'avoid', showFoot: 'lastPage',
+    head: [['Date', 'Trajet', 'Adresses', 'Visites', 'Km prévus', 'Km retenus']],
+    body: d.rows.length ? d.rows.map((r) => r.map(T)) : [[{ content: 'Aucune tournée terminée ce mois-ci.', colSpan: 6, styles: { halign: 'center', textColor: MUTED } }]],
+    foot: [[{ content: T(d.totalLabel), colSpan: 3 }, T(d.totalStops), '', T(d.totalKm)]],
+    styles: { font: 'helvetica', fontSize: 8.5, textColor: NAVY, cellPadding: 1.6, lineColor: LINE, lineWidth: { bottom: 0.2 }, valign: 'top' },
     headStyles: { fillColor: SOFT, fontStyle: 'bold', fontSize: 7.5 },
     footStyles: { fontStyle: 'bold', lineColor: NAVY, lineWidth: { top: 0.5 } },
-    columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right', fontStyle: 'bold' } },
-    didParseCell: (c) => { if (c.column.index >= 2 && c.section !== 'body') c.cell.styles.halign = 'right'; },
+    columnStyles: {
+      0: { cellWidth: 20 }, 1: { cellWidth: 24 }, 2: { fontSize: 7.5, cellWidth: 'auto' },
+      3: { halign: 'right', cellWidth: 15 }, 4: { halign: 'right', cellWidth: 18 }, 5: { halign: 'right', fontStyle: 'bold', cellWidth: 20 },
+    },
+    didParseCell: (c) => { if (c.column.index >= 3 && c.section !== 'body') c.cell.styles.halign = 'right'; },
   });
 
   autoTable(doc, {

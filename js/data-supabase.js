@@ -63,6 +63,13 @@ export function createSupabaseBackend(cfg) {
       if (status) q = Array.isArray(status) ? q.in('status', status) : q.eq('status', status);
       return ok(await q);
     },
+    async listStops(tourIds) {
+      const out = [];
+      for (let i = 0; i < tourIds.length; i += 50) {
+        out.push(...ok(await sb.from('tour_stops').select('tour_id,position,label,ref,status').in('tour_id', tourIds.slice(i, i + 50)).order('position')));
+      }
+      return out;
+    },
     async getTour(id) {
       const t = ok(await sb.from('tours').select('*').eq('id', id).single());
       t.stops = ok(await sb.from('tour_stops').select('*').eq('tour_id', id).order('position'));

@@ -1,7 +1,7 @@
 // Backend de démonstration : tout est stocké dans le localStorage du navigateur.
 import { DEFAULT_BAREME } from './bareme.js';
 
-const KEY = 'carnet-demo-v3';
+const KEY = 'carnet-demo-v4';
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
 const iso = (d) => d.toLocaleDateString('sv-SE');
 
@@ -14,6 +14,9 @@ function seed() {
   const tours = [];
   const now = new Date();
   const cities = ['Roubaix', 'Tourcoing', 'Lille', 'Villeneuve-d\'Ascq', 'Wattrelos', 'Croix', 'Lambersart'];
+  const cp = { Roubaix: '59100', Tourcoing: '59200', Lille: '59000', 'Villeneuve-d\'Ascq': '59650', Wattrelos: '59150', Croix: '59170', Lambersart: '59130' };
+  const streets = ['rue Nationale', 'avenue Jean Jaurès', 'rue de la Gare', 'boulevard Gambetta', 'rue Pasteur', 'rue Victor Hugo', 'place de la République', 'rue du Général de Gaulle', 'rue Faidherbe', 'avenue de la Marne'];
+  const stops = [];
   for (let back = 1; back <= 40; back++) {
     const d = new Date(now); d.setDate(now.getDate() - back);
     if (d.getDay() === 0 || d.getDay() === 6) continue;
@@ -21,8 +24,17 @@ function seed() {
       if ((back + (agent === a1 ? 0 : 1)) % 3 === 0) continue;
       const km = Math.round((35 + ((back * 17 + agent.fiscal_hp * 7) % 60)) * 10) / 10;
       const n = 5 + (back % 5);
+      const tid = uid();
+      for (let i = 0; i < n; i++) {
+        const city = cities[(back + i) % cities.length];
+        stops.push({
+          id: uid(), tour_id: tid, position: i, ref: '',
+          label: `${((back * 7 + i * 13) % 180) + 2} ${streets[(back + i * 3) % streets.length]} ${cp[city]} ${city}`,
+          lat: 50.65, lon: 3.1, status: i < n - (back % 2) ? 'done' : 'absent', checked_at: null, check_lat: null, check_lon: null, note: '',
+        });
+      }
       tours.push({
-        id: uid(), agent_id: agent.id, created_by: admin.id, tour_date: iso(d), status: 'done',
+        id: tid, agent_id: agent.id, created_by: admin.id, tour_date: iso(d), status: 'done',
         options: { demo: true, cities: cities.slice(back % 4, back % 4 + 3) },
         planned_km: Math.round(km * 0.92 * 10) / 10, planned_min: Math.round(km * 2.1),
         tracked_km: km, validated_km: back > 12 ? km : null, validation_note: '',
@@ -43,7 +55,7 @@ function seed() {
       bareme: DEFAULT_BAREME,
     },
     tours,
-    stops: [],
+    stops,
     currentUserId: null,
   };
 }
@@ -104,6 +116,10 @@ export function createLocalBackend() {
         .filter((t) => (!agentId || t.agent_id === agentId) && (!from || t.tour_date >= from) && (!to || t.tour_date <= to) && (!st || st.includes(t.status)))
         .sort((a, b) => (b.tour_date + b.created_at).localeCompare(a.tour_date + a.created_at))
         .map(strip));
+    },
+    async listStops(tourIds) {
+      const ids = new Set(tourIds);
+      return clone(db.stops.filter((s) => ids.has(s.tour_id)).sort((a, b) => a.position - b.position));
     },
     async getTour(id) {
       const t = db.tours.find((x) => x.id === id);
