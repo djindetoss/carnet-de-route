@@ -228,7 +228,7 @@
 
     "rate_limit": {
       // Number of emails that can be sent per hour. Requires auth.email.smtp to be enabled.
-      "email_sent": 2,
+      "email_sent": 30,
       // Number of SMS messages that can be sent per hour. Requires auth.sms to be enabled.
       "sms_sent": 30,
       // Number of anonymous sign-ins that can be made per hour per IP address. Requires enable_anonymous_sign_ins = true.
@@ -271,24 +271,22 @@
       // Number of seconds before the email OTP expires (defaults to 1 hour).
       "otp_expiry": 3600,
 
-      // Use a production-ready SMTP server
-      // "smtp": {
-      //   "enabled": true,
-      //   "host": "smtp.sendgrid.net",
-      //   "port": 587,
-      //   "user": "apikey",
-      //   "pass": "env(SENDGRID_API_KEY)",
-      //   "admin_email": "admin@email.com",
-      //   "sender_name": "Admin"
-      // },
+      // SMTP Brevo (clé lue dans l'environnement, jamais versionnée)
+      "smtp": {
+        "enabled": true,
+        "host": "smtp-relay.brevo.com",
+        "port": 587,
+        "user": "env(BREVO_SMTP_LOGIN)",
+        "pass": "env(BREVO_SMTP_KEY)",
+        "admin_email": "env(MAIL_SENDER)",
+        "sender_name": "Tournées · Maître Rokia ADJAGBA"
+      },
 
-      // Uncomment to customize email template
-      // "template": {
-      //   "invite": {
-      //     "subject": "You have been invited",
-      //     "content_path": "./supabase/templates/invite.html"
-      //   }
-      // },
+      "template": {
+        "invite": { "subject": "Votre accès à l’application des tournées", "content_path": "./supabase/templates/invite.html" },
+        "recovery": { "subject": "Réinitialisation de votre mot de passe", "content_path": "./supabase/templates/recovery.html" },
+        "magic_link": { "subject": "Votre lien de connexion", "content_path": "./supabase/templates/magic_link.html" }
+      },
 
       // Uncomment to customize notification email template
       // "notification": {
