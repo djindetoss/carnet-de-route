@@ -232,3 +232,59 @@ ol.stops input.ref { margin-top: .3rem; padding: .35rem .55rem; font-size: .82re
 .home-missing { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 10px; padding: .7rem .8rem; display: grid; gap: .5rem; }
 .home-missing p { margin: 0; font-size: .88rem; }
 fieldset.options select { margin-top: .2rem; }
+
+/* ---------- onglets : libellés courts sur mobile ---------- */
+.tabs .t-short { display: none; }
+@media (max-width: 560px) { .tabs .t-long { display: none; } .tabs .t-short { display: inline; } .tabs button { font-size: .78rem; } }
+
+/* ---------- tableau de bord ---------- */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .6rem; margin-top: .6rem; }
+.tile { background: var(--soft); border: 1px solid var(--line); border-radius: 12px; padding: .8rem .9rem; display: grid; gap: .2rem; }
+.tile span { color: var(--muted); font-size: .8rem; }
+.tile b { font-family: var(--serif); font-size: 1.55rem; font-weight: 800; color: var(--ink); }
+.tile.accent { border-color: var(--accent); background: #fff5f2; }
+.note { font-size: .85rem; margin: .7rem 0 0; }
+.chart { position: relative; margin: .8rem 0 .4rem; }
+.chart svg { max-width: 100%; height: auto; display: block; overflow: visible; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .tick { fill: var(--muted); font-size: 11px; font-family: var(--sans); }
+.chart .bar path { fill: var(--ink); }
+.chart .bar.sel path { fill: var(--accent); }
+.chart .bar .hit { fill: transparent; cursor: pointer; }
+.chart .bar:hover path { opacity: .8; }
+.chart-tip { position: absolute; pointer-events: none; background: var(--ink); color: #fff; font-size: .8rem; padding: .35rem .6rem; border-radius: 8px; white-space: nowrap; box-shadow: var(--shadow); }
+.chart-table summary { cursor: pointer; color: var(--ink-2); font-size: .85rem; font-weight: 600; }
+
+/* ---------- relevé mensuel imprimable ---------- */
+#print-sheet { display: none; }
+@media print {
+  @page { size: A4; margin: 14mm; }
+  body.printing-sheet > *:not(#print-sheet) { display: none !important; }
+  body.printing-sheet { background: #fff; }
+  body.printing-sheet #print-sheet { display: block; color: #1a2e4a; font-size: 10.5pt; }
+  .no-print { display: none !important; }
+}
+#print-sheet .ps-head { display: flex; align-items: center; gap: 12px; border-bottom: 3px solid var(--accent); padding-bottom: 10px; }
+#print-sheet .seal { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+#print-sheet .ps-name { font-family: var(--serif); font-weight: 800; font-size: 15pt; }
+#print-sheet .ps-sub { color: #4a5568; font-size: 9pt; }
+#print-sheet h1 { font-size: 16pt; margin: 18px 0 2px; }
+#print-sheet .ps-month { color: var(--accent); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 12px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+#print-sheet table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+#print-sheet th, #print-sheet td { padding: 5px 6px; border-bottom: 1px solid #d5dbe4; text-align: left; vertical-align: top; }
+#print-sheet .r { text-align: right; white-space: nowrap; }
+#print-sheet .center { text-align: center; }
+#print-sheet .ps-info th { width: 18%; color: #4a5568; font-weight: 600; }
+#print-sheet .ps-table thead th { background: #f0f2f5; font-size: 8.5pt; text-transform: uppercase; letter-spacing: .03em; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+#print-sheet .ps-table tfoot td { font-weight: 700; border-top: 2px solid #1a2e4a; }
+#print-sheet .ps-calc { width: 100%; }
+#print-sheet .ps-calc th { font-weight: 500; }
+#print-sheet .ps-calc .small { font-size: 8.5pt; white-space: normal; }
+#print-sheet .ps-calc tr.total th, #print-sheet .ps-calc tr.total td { font-weight: 800; font-size: 12pt; border-top: 2px solid #1a2e4a; border-bottom: 0; }
+#print-sheet .ps-note { font-size: 8.5pt; color: #4a5568; margin: 4px 0; }
+#print-sheet .ps-sign { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 28px; }
+#print-sheet .ps-sign div { border: 1px solid #c5cdd8; border-radius: 6px; height: 90px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+#print-sheet .ps-sign span { color: #718096; font-size: 8.5pt; }
+#print-sheet .ps-foot { margin-top: 18px; font-size: 8pt; color: #718096; }
+#print-sheet .ps-table { font-size: 9pt; }
+#print-sheet .ps-table th:nth-child(2) { min-width: 26mm; }

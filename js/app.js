@@ -67,7 +67,7 @@ const officePin = () => L.divIcon({ className: '', html: '<div class="pin office
 const homePin = () => L.divIcon({ className: '', html: '<div class="pin home">⌂</div>', iconSize: [30, 30], iconAnchor: [15, 15] });
 const PLACE = { office: { label: 'Étude', pin: '<span class="pin office">É</span>' }, home: { label: 'Domicile', pin: '<span class="pin home">⌂</span>' } };
 const placePin = (p) => (PLACE[p?.kind] || PLACE.office).pin;
-const placeName = (p) => (PLACE[p?.kind] ? PLACE[p.kind].label : 'Point fixe');
+const placeName = (p) => (!p ? '' : PLACE[p.kind] ? PLACE[p.kind].label : 'Point fixe');
 const STATUS = {
   pending: { label: 'À faire', cls: 'pending' },
   done: { label: 'Effectuée', cls: 'done' },
@@ -238,7 +238,8 @@ function renderShell() {
     ['tournee', 'Ma tournée', '<path d="M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>'],
     ['planifier', 'Planifier', '<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/>'],
     ['historique', 'Historique', '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>'],
-    ...(isAdmin() ? [['admin', 'Administration', '<path d="M5 20V10M12 20V4M19 20v-7"/>']] : []),
+    ['bilan', 'Tableau de bord', '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>', 'Bilan'],
+    ...(isAdmin() ? [['admin', 'Administration', '<path d="M5 20V10M12 20V4M19 20v-7"/>', 'Admin']] : []),
   ];
   $('#app').innerHTML = `
     <header class="top">
@@ -252,7 +253,7 @@ function renderShell() {
       </div>
     </header>
     ${api.mode === 'demo' ? '<div class="demo-banner">Mode démonstration — données locales à ce navigateur. Configurez Supabase pour la mise en production.</div>' : ''}
-    <nav class="tabs">${tabs.map(([id, label, icon]) => `<button data-tab="${id}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icon}</svg><span>${label}</span></button>`).join('')}</nav>
+    <nav class="tabs">${tabs.map(([id, label, icon, short]) => `<button data-tab="${id}" title="${label}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icon}</svg><span class="t-long">${label}</span><span class="t-short">${short || label}</span></button>`).join('')}</nav>
     <main id="view"></main>
     <footer>Adresses : Base Adresse Nationale (IGN) · Itinéraires : OSRM / © OpenStreetMap · Navigation : Google Maps, Waze, Plans</footer>`;
   $$('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
@@ -271,7 +272,7 @@ function go(tab) {
   const view = $('#view');
   clearMaps(view);
   view.innerHTML = '<div class="loading">Chargement…</div>';
-  const fn = { tournee: viewTournee, planifier: viewPlanner, historique: viewHistory, admin: viewAdmin }[tab];
+  const fn = { tournee: viewTournee, planifier: viewPlanner, historique: viewHistory, bilan: viewDashboard, admin: viewAdmin }[tab];
   guard(() => fn(view));
 }
 
@@ -851,6 +852,185 @@ async function openTourDetail(id) {
   });
 }
 
+// ================================================================ TABLEAU DE BORD
+// Calcule, pour un agent et un mois, les tournées terminées, le cumul annuel et l'indemnité.
+function agentMonth(tours, p, ym) {
+  const done = tours.filter((t) => t.status === 'done' && t.tour_date.slice(0, 4) === ym.slice(0, 4));
+  const inMonth = done.filter((t) => t.tour_date.startsWith(ym)).sort((a, b) => a.tour_date.localeCompare(b.tour_date));
+  const before = done.filter((t) => t.tour_date < ym + '-01').reduce((s, t) => s + kmRetained(t), 0);
+  const km = inMonth.reduce((s, t) => s + kmRetained(t), 0);
+  return {
+    inMonth, before, km,
+    stops: inMonth.reduce((s, t) => s + (t.stops_done || 0), 0),
+    unvalidated: inMonth.filter((t) => t.validated_km == null).length,
+    amount: monthAmount(before, km, p.fiscal_hp, bareme(), p.electric),
+  };
+}
+
+async function viewDashboard(view) {
+  const f = (S.dashFilter ||= { agent: S.me.id, month: monthISO() });
+  if (!isAdmin()) f.agent = S.me.id;
+  const p = profile(f.agent) || S.me;
+  const year = f.month.slice(0, 4);
+  const tours = await api.listTours({ agentId: p.id, from: `${year}-01-01`, to: `${year}-12-31` });
+  const M = agentMonth(tours, p, f.month);
+  const done = tours.filter((t) => t.status === 'done');
+  const kmYear = done.reduce((s, t) => s + kmRetained(t), 0);
+  const B = bareme();
+  const amountYear = monthAmount(0, kmYear, p.fiscal_hp, B, p.electric);
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const ym = `${year}-${String(i + 1).padStart(2, '0')}`;
+    const ts = done.filter((t) => t.tour_date.startsWith(ym));
+    return { ym, label: new Date(ym + '-15').toLocaleDateString('fr-FR', { month: view.clientWidth < 520 ? 'narrow' : 'short' }).replace('.', ''), km: ts.reduce((s, t) => s + kmRetained(t), 0), n: ts.length };
+  });
+  const upcoming = tours.filter((t) => t.status !== 'done' && t.tour_date >= todayISO()).sort((a, b) => a.tour_date.localeCompare(b.tour_date)).slice(0, 5);
+  const late = tours.filter((t) => t.status === 'planned' && t.tour_date < todayISO()).length;
+
+  view.innerHTML = `
+    <section class="card">
+      <div class="row between">
+        <div><h2>Tableau de bord</h2><p class="muted">${esc(p.full_name)} · ${esc(p.vehicle || 'véhicule à renseigner')} · ${p.fiscal_hp} CV${p.electric ? ' · électrique' : ''}</p></div>
+        <button class="btn primary" id="d-print">Imprimer le relevé de ${monthLabel(f.month)}</button>
+      </div>
+      <div class="grid2">
+        ${isAdmin() ? `<label>Agent<select id="d-agent">${S.profiles.filter((x) => x.active || x.id === p.id).map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.full_name)}</option>`).join('')}</select></label>` : ''}
+        <label>Mois<input type="month" id="d-month" value="${f.month}" max="${monthISO()}"></label>
+      </div>
+      <h3 class="mt">${monthLabel(f.month)}</h3>
+      <div class="tiles">
+        <div class="tile"><span>Tournées terminées</span><b>${M.inMonth.length}</b></div>
+        <div class="tile"><span>Adresses traitées</span><b>${M.stops}</b></div>
+        <div class="tile"><span>Kilomètres retenus</span><b>${num(M.km)}</b></div>
+        <div class="tile accent"><span>Indemnité ${M.unvalidated ? 'estimée' : ''}</span><b>${fmtEur(M.amount)}</b></div>
+      </div>
+      ${M.unvalidated ? `<p class="note warn-txt">${M.unvalidated} tournée(s) du mois pas encore validée(s) par l’étude : le montant est provisoire.</p>` : ''}
+      ${late ? `<p class="note warn-txt">${late} tournée(s) planifiée(s) dans le passé n’ont pas été réalisées.</p>` : ''}
+    </section>
+
+    <section class="card">
+      <div class="row between"><h3>Kilomètres par mois · ${year}</h3><span class="muted small">Cumul : <b>${num(kmYear)} km</b> · ${fmtEur(amountYear)}</span></div>
+      ${barChart(months, f.month, Math.min(view.clientWidth, 1100) - 44)}
+      <details class="chart-table"><summary>Voir les données</summary>
+        <table class="table"><thead><tr><th>Mois</th><th class="r">Tournées</th><th class="r">Km retenus</th></tr></thead>
+        <tbody>${months.map((m) => `<tr><td>${monthLabel(m.ym)}</td><td class="r">${m.n}</td><td class="r">${num(m.km)}</td></tr>`).join('')}</tbody></table>
+      </details>
+    </section>
+
+    <section class="card">
+      <h3>Tournées du mois</h3>
+      <div class="tour-list">${M.inMonth.map((t) => tourRow(t)).join('') || '<p class="muted empty-sm">Aucune tournée terminée ce mois-ci.</p>'}</div>
+      ${upcoming.length ? `<h3 class="mt">À venir</h3><div class="tour-list">${upcoming.map((t) => tourRow(t, { start: true })).join('')}</div>` : ''}
+    </section>`;
+  $('#d-agent')?.addEventListener('change', (e) => { f.agent = e.target.value; go('bilan'); });
+  $('#d-month').addEventListener('change', (e) => { f.month = e.target.value || monthISO(); go('bilan'); });
+  $('#d-print').addEventListener('click', (e) => guard(() => printStatement(p.id, f.month), e.target));
+  bindTourRows(view);
+  bindChart(view);
+}
+
+// Histogramme simple (une seule série) : barres fines, extrémité arrondie, info-bulle au survol.
+function barChart(months, selected, width = 640) {
+  const W = Math.max(300, Math.round(width)), H = 200, padL = 36, padB = 24, padT = 12;
+  const max = Math.max(10, ...months.map((m) => m.km));
+  const step = niceStep(max);
+  const top = Math.ceil(max / step) * step;
+  const y = (v) => padT + (H - padT - padB) * (1 - v / top);
+  const bw = (W - padL) / months.length;
+  const barW = Math.min(28, bw - 6);
+  const ticks = []; for (let v = 0; v <= top; v += step) ticks.push(v);
+  return `<div class="chart" role="img" aria-label="Kilomètres retenus par mois">
+    <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+      ${ticks.map((v) => `<line x1="${padL}" x2="${W}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${padL - 6}" y="${y(v) + 4}" class="tick" text-anchor="end">${v}</text>`).join('')}
+      ${months.map((m, i) => {
+        const x = padL + i * bw + (bw - barW) / 2;
+        const h = Math.max(0, y(0) - y(m.km));
+        const rr = Math.min(4, h / 2, barW / 2);
+        const path = h > 0 ? `M${x},${y(0)} V${y(m.km) + rr} Q${x},${y(m.km)} ${x + rr},${y(m.km)} H${x + barW - rr} Q${x + barW},${y(m.km)} ${x + barW},${y(m.km) + rr} V${y(0)} Z` : '';
+        return `<g class="bar ${m.ym === selected ? 'sel' : ''}" data-tip="${esc(monthLabel(m.ym))} : ${num(m.km)} km · ${m.n} tournée(s)">
+          <rect x="${padL + i * bw}" y="${padT}" width="${bw}" height="${H - padT - padB}" class="hit"/>
+          ${path ? `<path d="${path}"/>` : ''}
+          <text x="${x + barW / 2}" y="${H - 6}" class="tick" text-anchor="middle">${esc(m.label)}</text>
+        </g>`;
+      }).join('')}
+    </svg>
+    <div class="chart-tip" hidden></div>
+  </div>`;
+}
+function niceStep(max) { const raw = max / 4; const p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].map((k) => k * p).find((k) => k >= raw); }
+function bindChart(root) {
+  $$('.chart', root).forEach((c) => {
+    const tip = $('.chart-tip', c);
+    const place = (e, g) => {
+      tip.textContent = g.dataset.tip; tip.hidden = false;
+      const b = c.getBoundingClientRect();
+      const x = Math.max(0, Math.min(e.clientX - b.left - tip.offsetWidth / 2, b.width - tip.offsetWidth));
+      tip.style.left = `${x}px`; tip.style.top = `${Math.max(-8, e.clientY - b.top - 44)}px`;
+    };
+    $$('.bar', c).forEach((g) => {
+      g.addEventListener('mousemove', (e) => place(e, g));
+      g.addEventListener('click', (e) => place(e, g));
+      g.addEventListener('mouseleave', () => { tip.hidden = true; });
+    });
+  });
+}
+
+// Relevé mensuel imprimable (agent ou admin) : détail des tournées, calcul de l'indemnité, signatures.
+async function printStatement(agentId, ym) {
+  const p = profile(agentId) || S.me;
+  const year = ym.slice(0, 4);
+  const tours = await api.listTours({ agentId, from: `${year}-01-01`, to: monthEnd(ym), status: 'done' });
+  const M = agentMonth(tours, p, ym);
+  const B = bareme();
+  const row = rowFor(p.fiscal_hp, B);
+  const sheet = document.createElement('div');
+  sheet.id = 'print-sheet';
+  sheet.innerHTML = `
+    <header class="ps-head">
+      ${sealHtml(brandInitials())}
+      <div><div class="ps-name">${esc(brandName())}</div><div class="ps-sub">${esc(brandSub())}</div>${office() ? `<div class="ps-sub">${esc(office().label)}</div>` : ''}</div>
+    </header>
+    <h1>Relevé des indemnités kilométriques</h1>
+    <p class="ps-month">${monthLabel(ym)}</p>
+    <table class="ps-info">
+      <tr><th>Agent</th><td>${esc(p.full_name)}</td><th>Véhicule</th><td>${esc(p.vehicle || '—')}</td></tr>
+      <tr><th>E-mail</th><td>${esc(p.email || '')}</td><th>Puissance fiscale</th><td>${p.fiscal_hp} CV${p.electric ? ' · 100 % électrique' : ''}</td></tr>
+    </table>
+    <table class="ps-table">
+      <thead><tr><th>Date</th><th>Départ → arrivée</th><th class="r">Adresses</th><th class="r">Km prévus</th><th class="r">Km GPS</th><th class="r">Km validés</th><th class="r">Km retenus</th></tr></thead>
+      <tbody>${M.inMonth.map((t) => `<tr>
+        <td>${new Date(t.tour_date + 'T12:00').toLocaleDateString('fr-FR')}</td>
+        <td>${esc(placeName(t.options?.start) || 'Libre')}${t.options?.end ? ` → ${esc(placeName(t.options.end))}` : t.options?.roundtrip ? ' → retour' : ''}</td>
+        <td class="r">${t.stops_done ?? 0}/${t.stops_count ?? 0}</td>
+        <td class="r">${t.planned_km != null ? num(t.planned_km) : '—'}</td>
+        <td class="r">${t.tracked_km > 0 ? num(t.tracked_km) : '—'}</td>
+        <td class="r">${t.validated_km != null ? num(t.validated_km) : '<i>en attente</i>'}</td>
+        <td class="r"><b>${num(kmRetained(t))}</b></td></tr>`).join('') || '<tr><td colspan="7" class="center">Aucune tournée terminée ce mois-ci.</td></tr>'}
+      </tbody>
+      <tfoot><tr><td colspan="2">Total du mois · ${M.inMonth.length} tournée(s)</td><td class="r">${M.stops}</td><td colspan="3"></td><td class="r"><b>${num(M.km)} km</b></td></tr></tfoot>
+    </table>
+    <table class="ps-calc">
+      <tr><th>Kilomètres cumulés en ${year} avant ce mois</th><td class="r">${num(M.before)} km</td></tr>
+      <tr><th>Kilomètres du mois</th><td class="r">${num(M.km)} km</td></tr>
+      <tr><th>Barème appliqué (${esc(B.label)} ${esc(B.year)}, ${row.cv} CV${row.cv === 7 ? ' et +' : ''})</th><td class="r small">≤ 5 000 km : d × ${row.a1} · 5 001–20 000 km : d × ${row.a2} + ${row.b2} · &gt; 20 000 km : d × ${row.a3}${p.electric ? ` · +${Math.round((B.electric_bonus || 0) * 100)} % électrique` : ''}</td></tr>
+      <tr class="total"><th>Indemnité du mois${M.unvalidated ? ' (provisoire)' : ''}</th><td class="r">${fmtEur(M.amount)}</td></tr>
+    </table>
+    ${M.unvalidated ? `<p class="ps-note">${M.unvalidated} tournée(s) en attente de validation : montant provisoire, calculé sur les kilomètres GPS (à défaut prévus).</p>` : ''}
+    <p class="ps-note">Indemnité du mois = barème(cumul annuel en fin de mois) − barème(cumul annuel en début de mois). Km retenus = km validés par l’étude, à défaut km GPS, à défaut km prévus.</p>
+    <div class="ps-sign">
+      <div><b>L’agent</b><span>Date et signature</span></div>
+      <div><b>Pour l’étude</b><span>Date, signature et cachet</span></div>
+    </div>
+    <p class="ps-foot">Document généré le ${new Date().toLocaleDateString('fr-FR')} à ${fmtTime(new Date())}.</p>`;
+  document.getElementById('print-sheet')?.remove();
+  document.body.appendChild(sheet);
+  document.body.classList.add('printing-sheet');
+  const prevTitle = document.title;
+  document.title = `Releve-km-${p.full_name.replace(/\s+/g, '-')}-${ym}`;
+  const cleanup = () => { document.body.classList.remove('printing-sheet'); sheet.remove(); document.title = prevTitle; window.removeEventListener('afterprint', cleanup); };
+  window.addEventListener('afterprint', cleanup);
+  setTimeout(() => window.print(), 50);
+}
+
 // ================================================================ ADMINISTRATION
 async function viewAdmin(view) {
   view.innerHTML = `
@@ -916,13 +1096,14 @@ async function adminReport() {
         <tbody>${rows.map((r) => `
           <tr><td>${esc(r.p.full_name)}${r.unvalidated ? `<br><small class="warn-txt">${r.unvalidated} tournée(s) non validée(s)</small>` : ''}</td>
           <td>${esc(r.p.vehicle || '—')}<br><small class="muted">${r.p.fiscal_hp} CV${r.p.electric ? ' · élec. +' + Math.round((B.electric_bonus || 0) * 100) + ' %' : ''}</small></td>
-          <td class="r">${r.inMonth.length}</td><td class="r">${num(r.km)}</td><td class="r">${num(r.before, 0)}</td><td class="r"><b>${fmtEur(r.amount)}</b></td></tr>`).join('')}
+          <td class="r">${r.inMonth.length}</td><td class="r">${num(r.km)}</td><td class="r">${num(r.before, 0)}</td><td class="r"><b>${fmtEur(r.amount)}</b><br><button class="btn link sm no-print" data-statement="${r.p.id}">Relevé</button></td></tr>`).join('')}
         </tbody>
         <tfoot><tr><td colspan="2">Total</td><td class="r">${tot.n}</td><td class="r">${num(tot.km)}</td><td></td><td class="r"><b>${fmtEur(tot.amount)}</b></td></tr></tfoot>
       </table></div>
       <p class="muted small">Calcul : ${esc(B.label)} ${esc(B.year)}, appliqué au cumul annuel de chaque agent (indemnité du mois = barème(cumul fin de mois) − barème(cumul début de mois)). Km retenus = km validés, à défaut km GPS, à défaut km prévus.</p>
     </div>`;
   $('#r-month').addEventListener('change', (e) => { S.reportMonth = e.target.value || monthISO(); guard(adminReport); });
+  $$('[data-statement]', el).forEach((b) => b.addEventListener('click', () => guard(() => printStatement(b.dataset.statement, ym), b)));
   $('#r-csv').addEventListener('click', () => exportCsv(ym, rows, tours.filter((t) => t.tour_date.startsWith(ym))));
   $('#r-print').addEventListener('click', () => { document.body.classList.add('printing-report'); window.print(); setTimeout(() => document.body.classList.remove('printing-report'), 500); });
 }
