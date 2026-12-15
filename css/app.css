@@ -228,3 +228,7 @@ ol.stops input.ref { margin-top: .3rem; padding: .35rem .55rem; font-size: .82re
   details.fold { display: block; }
 }
 .uncertain { color: var(--warn); font-size: .8rem; margin-top: .2rem; }
+.pin.home { background: var(--gold); width: 30px; height: 30px; font-size: 1rem; }
+.home-missing { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 10px; padding: .7rem .8rem; display: grid; gap: .5rem; }
+.home-missing p { margin: 0; font-size: .88rem; }
+fieldset.options select { margin-top: .2rem; }

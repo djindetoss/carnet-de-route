@@ -63,7 +63,11 @@ function clearMaps(root = document) {
   for (const [el, m] of maps) if (!document.body.contains(el) || root.contains(el)) { m.remove(); maps.delete(el); }
 }
 const pin = (txt, cls = '') => L.divIcon({ className: '', html: `<div class="pin ${cls}">${esc(txt)}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] });
-const officePin = () => L.divIcon({ className: '', html: '<div class="pin office">⌂</div>', iconSize: [30, 30], iconAnchor: [15, 15] });
+const officePin = () => L.divIcon({ className: '', html: '<div class="pin office">É</div>', iconSize: [30, 30], iconAnchor: [15, 15] });
+const homePin = () => L.divIcon({ className: '', html: '<div class="pin home">⌂</div>', iconSize: [30, 30], iconAnchor: [15, 15] });
+const PLACE = { office: { label: 'Étude', pin: '<span class="pin office">É</span>' }, home: { label: 'Domicile', pin: '<span class="pin home">⌂</span>' } };
+const placePin = (p) => (PLACE[p?.kind] || PLACE.office).pin;
+const placeName = (p) => (PLACE[p?.kind] ? PLACE[p.kind].label : 'Point fixe');
 const STATUS = {
   pending: { label: 'À faire', cls: 'pending' },
   done: { label: 'Effectuée', cls: 'done' },
@@ -72,7 +76,7 @@ const STATUS = {
 };
 const TOUR_STATUS = { planned: 'Planifiée', in_progress: 'En cours', done: 'Terminée' };
 
-function drawTour(m, { start, stops, routeGeo, track, roundtrip }) {
+function drawTour(m, { start, end, stops, routeGeo, track }) {
   const bounds = [];
   if (routeGeo?.coordinates?.length) {
     const ll = routeGeo.coordinates.map(([lon, lat]) => [lat, lon]);
@@ -84,7 +88,10 @@ function drawTour(m, { start, stops, routeGeo, track, roundtrip }) {
     L.polyline(ll, { color: '#e05c3a', weight: 4 }).addTo(m);
     bounds.push(...ll);
   }
-  if (start) { L.marker([start.lat, start.lon], { icon: officePin() }).bindPopup(esc(start.label)).addTo(m); bounds.push([start.lat, start.lon]); }
+  for (const p of [start, end].filter(Boolean)) {
+    L.marker([p.lat, p.lon], { icon: p.kind === 'home' ? homePin() : officePin() }).bindPopup(`<b>${placeName(p)}</b><br>${esc(p.label)}`).addTo(m);
+    bounds.push([p.lat, p.lon]);
+  }
   stops.forEach((s, i) => {
     L.marker([s.lat, s.lon], { icon: pin(i + 1, STATUS[s.status || 'pending']?.cls) })
       .bindPopup(`<b>${i + 1}.</b> ${esc(s.label)}${s.ref ? `<br><small>Réf. ${esc(s.ref)}</small>` : ''}`).addTo(m);
@@ -125,10 +132,11 @@ function newPlanner() {
     date: todayISO(),
     agentId: S.me.id,
     visits: [],
-    fromOffice: !!office(),
-    firstIsStart: false,
-    roundtrip: false,
-    lastIsEnd: false,
+    // Départ : office | home | first | free — Arrivée : free | return | office | home | last
+    startMode: localStorage.getItem('plan-start') || (office() ? 'office' : 'free'),
+    endMode: localStorage.getItem('plan-end') || 'free',
+    home: null,
+    homeFor: null,
     result: null,
   };
 }
@@ -346,7 +354,7 @@ function viewActive(view) {
   const done = t.stops.filter((s) => s.status !== 'pending').length;
   const nxt = nextStop(t);
   const nxtIdx = nxt ? t.stops.indexOf(nxt) : -1;
-  const end = opts.roundtrip && opts.start ? opts.start : null;
+  const end = opts.end || (opts.roundtrip ? opts.start : null);
   const links = nxt ? geo.navLinks(nxt) : end ? geo.navLinks(end) : null;
 
   view.innerHTML = `
@@ -380,7 +388,7 @@ function viewActive(view) {
           <button class="btn" data-check="postponed">Reporter</button>
         </div>` : `
         <h3>Toutes les adresses ont été traitées</h3>
-        ${end ? `<p>Retour à l’étude : ${esc(end.label)}</p>
+        ${end ? `<p>Arrivée · ${placeName(end)} : ${esc(end.label)}</p>
         <div class="nav-links"><a class="btn" href="${links.google}" target="_blank" rel="noopener">Google Maps</a><a class="btn" href="${links.waze}" target="_blank" rel="noopener">Waze</a><a class="btn" href="${links.apple}" target="_blank" rel="noopener">Plans</a></div>` : ''}
         <p class="muted">Terminez la tournée une fois arrivé pour enregistrer la distance parcourue.</p>`}
     </section>
@@ -404,7 +412,7 @@ function viewActive(view) {
     </section>`;
 
   const m = makeMap($('#active-map', view));
-  drawTour(m, { start: opts.start, stops: t.stops, routeGeo: t.route_geojson, roundtrip: opts.roundtrip });
+  drawTour(m, { start: opts.start, end: opts.end, stops: t.stops, routeGeo: t.route_geojson });
   live = {
     map: m,
     track: L.polyline((S.tracker?.points || []).map((p) => [p[0], p[1]]), { color: '#e05c3a', weight: 4 }).addTo(m),
@@ -519,6 +527,17 @@ async function finishTour() {
 async function viewPlanner(view) {
   const P = S.planner;
   const off = office();
+  if (P.homeFor !== P.agentId) {
+    P.home = await api.getHome(P.agentId).then((h) => (h ? { ...h, kind: 'home' } : null)).catch(() => null);
+    P.homeFor = P.agentId;
+  }
+  if (!off && P.startMode === 'office') P.startMode = 'free';
+  if (!off && P.endMode === 'office') P.endMode = 'free';
+  const needsHome = P.startMode === 'home' || P.endMode === 'home';
+  const startPt = P.startMode === 'office' ? off : P.startMode === 'home' ? P.home : null;
+  const endPt = P.endMode === 'office' ? off : P.endMode === 'home' ? P.home : null;
+  const agentFirst = (nameOf(P.agentId) || '').split(' ')[0];
+  const sel = (v, cur) => (v === cur ? 'selected' : '');
   const agents = S.profiles.filter((p) => p.active);
   const canPickAgent = isAdmin();
   view.innerHTML = `
@@ -546,7 +565,7 @@ async function viewPlanner(view) {
         <button class="btn" id="p-bulk-go">Ajouter ces adresses</button>
       </details>
 
-      ${P.fromOffice && off ? `<div class="office-line"><span class="pin office">⌂</span><span>Départ : <b>Étude</b> · ${esc(off.label)}</span></div>` : ''}
+      ${startPt ? `<div class="office-line">${placePin(startPt)}<span>Départ : <b>${placeName(startPt)}</b> · ${esc(startPt.label)}</span></div>` : ''}
       <ol class="stops editable" id="p-list">${P.visits.map((v, i) => `
         <li>
           <span class="pin">${i + 1}</span>
@@ -560,13 +579,38 @@ async function viewPlanner(view) {
           </div>
         </li>`).join('')}</ol>
       ${P.visits.length ? '' : '<p class="muted empty-sm">Aucune adresse pour le moment.</p>'}
+      ${endPt && P.endMode !== 'return' ? `<div class="office-line">${placePin(endPt)}<span>Arrivée : <b>${placeName(endPt)}</b> · ${esc(endPt.label)}</span></div>` : ''}
 
       <fieldset class="options">
         <legend>Options du trajet</legend>
-        ${off ? `<label class="check"><input type="checkbox" id="o-office" ${P.fromOffice ? 'checked' : ''}> Partir de l’étude</label>` : '<p class="muted small">Renseignez l’adresse de l’étude dans Administration → Paramètres pour partir de l’étude.</p>'}
-        ${P.fromOffice ? '' : `<label class="check"><input type="checkbox" id="o-first" ${P.firstIsStart ? 'checked' : ''}> Le départ est la 1<sup>re</sup> adresse de la liste</label>`}
-        <label class="check"><input type="checkbox" id="o-round" ${P.roundtrip ? 'checked' : ''}> Retour au point de départ${P.fromOffice ? ' (l’étude)' : ''}</label>
-        <label class="check"><input type="checkbox" id="o-last" ${P.lastIsEnd ? 'checked' : ''} ${P.roundtrip ? 'disabled' : ''}> L’arrivée est la dernière adresse de la liste</label>
+        <div class="grid2">
+          <label>Départ
+            <select id="o-start">
+              ${off ? `<option value="office" ${sel('office', P.startMode)}>L’étude</option>` : ''}
+              <option value="home" ${sel('home', P.startMode)}>Domicile de ${esc(agentFirst || 'l’agent')}</option>
+              <option value="first" ${sel('first', P.startMode)}>La 1re adresse de la liste</option>
+              <option value="free" ${sel('free', P.startMode)}>Libre (choisi par l’optimisation)</option>
+            </select>
+          </label>
+          <label>Arrivée
+            <select id="o-end">
+              <option value="free" ${sel('free', P.endMode)}>Libre (dernière visite)</option>
+              <option value="return" ${sel('return', P.endMode)}>Retour au point de départ</option>
+              ${off ? `<option value="office" ${sel('office', P.endMode)}>L’étude</option>` : ''}
+              <option value="home" ${sel('home', P.endMode)}>Domicile de ${esc(agentFirst || 'l’agent')}</option>
+              <option value="last" ${sel('last', P.endMode)}>La dernière adresse de la liste</option>
+            </select>
+          </label>
+        </div>
+        ${needsHome && !P.home ? `
+          <div class="home-missing">
+            <p><b>Domicile de ${esc(agentFirst || 'l’agent')} non renseigné.</b> ${P.agentId === S.me.id || isAdmin() ? 'Saisissez-le une fois, il sera mémorisé (visible uniquement par l’agent et l’administration).' : ''}</p>
+            ${P.agentId === S.me.id || isAdmin() ? `<div class="search">
+              <input type="search" id="h-search" placeholder="Adresse du domicile" autocomplete="off">
+              <ul class="suggest" id="h-suggest" hidden></ul>
+            </div>` : ''}
+          </div>` : ''}
+        ${needsHome && P.home ? `<p class="muted small">Domicile : ${esc(P.home.label)} · <button type="button" class="btn link sm" id="h-change">modifier</button></p>` : ''}
       </fieldset>
 
       <button class="btn primary block" id="p-calc">Calculer le meilleur itinéraire</button>
@@ -574,9 +618,11 @@ async function viewPlanner(view) {
     </section>
     <section class="card" id="p-result">${P.result ? '' : '<div class="placeholder">L’itinéraire optimisé apparaîtra ici : ordre de passage, carte, distances et durée.</div>'}</section>`;
 
-  const total = P.visits.length + (P.fromOffice && off ? 1 : 0);
-  $('#p-calc').disabled = total < 2;
-  $('#p-hint').textContent = total < 2 ? 'Ajoutez au moins 2 adresses.' : `${P.visits.length} adresse(s) à visiter.`;
+  const total = P.visits.length + (startPt ? 1 : 0) + (endPt && P.endMode !== 'return' ? 1 : 0);
+  const homeMissing = needsHome && !P.home;
+  $('#p-calc').disabled = total < 2 || !P.visits.length || homeMissing;
+  $('#p-hint').textContent = homeMissing ? 'Renseignez le domicile pour calculer l’itinéraire.'
+    : total < 2 || !P.visits.length ? 'Ajoutez au moins une adresse à visiter.' : `${P.visits.length} adresse(s) à visiter.`;
   const showVehicle = () => {
     const a = profile(P.agentId);
     $('#p-vehicle').textContent = a ? `Véhicule : ${a.vehicle || 'à renseigner'} · ${a.fiscal_hp || '?'} CV${a.electric ? ' · électrique' : ''}` : '';
@@ -585,7 +631,7 @@ async function viewPlanner(view) {
 
   const invalidate = () => { P.result = null; };
   $('#p-date').addEventListener('change', (e) => { P.date = e.target.value; });
-  $('#p-agent').addEventListener('change', (e) => { P.agentId = e.target.value; showVehicle(); });
+  $('#p-agent').addEventListener('change', (e) => { P.agentId = e.target.value; invalidate(); go('planifier'); });
 
   // Autocomplétion
   const input = $('#p-search'), sug = $('#p-suggest');
@@ -624,19 +670,37 @@ async function viewPlanner(view) {
   const move = (i, d) => { const [x] = P.visits.splice(i, 1); P.visits.splice(i + d, 0, x); invalidate(); go('planifier'); };
   $$('[data-up]', view).forEach((b) => b.addEventListener('click', () => move(+b.dataset.up, -1)));
   $$('[data-down]', view).forEach((b) => b.addEventListener('click', () => move(+b.dataset.down, 1)));
-  const opt = (id, key, after) => $(id)?.addEventListener('change', (e) => { P[key] = e.target.checked; after?.(); invalidate(); go('planifier'); });
-  opt('#o-office', 'fromOffice', () => { if (P.fromOffice) P.firstIsStart = false; });
-  opt('#o-first', 'firstIsStart');
-  opt('#o-round', 'roundtrip', () => { if (P.roundtrip) P.lastIsEnd = false; });
-  opt('#o-last', 'lastIsEnd');
+  $('#o-start').addEventListener('change', (e) => { P.startMode = e.target.value; localStorage.setItem('plan-start', P.startMode); invalidate(); go('planifier'); });
+  $('#o-end').addEventListener('change', (e) => { P.endMode = e.target.value; localStorage.setItem('plan-end', P.endMode); invalidate(); go('planifier'); });
+  $('#h-change')?.addEventListener('click', () => { P.home = null; go('planifier'); });
+  const hIn = $('#h-search'), hSug = $('#h-suggest');
+  if (hIn) {
+    let hRes = [];
+    hIn.addEventListener('input', debounce(async () => {
+      hRes = await geo.searchAddress(hIn.value, off).catch(() => []);
+      hSug.innerHTML = hRes.map((x, i) => `<li data-i="${i}">${esc(x.label)}</li>`).join('');
+      hSug.hidden = !hRes.length;
+    }, 250));
+    hSug.addEventListener('click', (e) => {
+      const li = e.target.closest('li'); if (!li) return;
+      const h = hRes[+li.dataset.i];
+      guard(async () => {
+        await api.saveHome(P.agentId, { label: h.label, lat: h.lat, lon: h.lon });
+        P.home = { label: h.label, lat: h.lat, lon: h.lon, kind: 'home' };
+        invalidate(); toast('Domicile enregistré', 'ok'); go('planifier');
+      });
+    });
+  }
 
   $('#p-calc').addEventListener('click', (e) => guard(async () => {
     e.target.textContent = 'Calcul en cours…';
+    const same = startPt && endPt && startPt.kind === endPt.kind; // ex. étude → étude = retour au départ
     P.result = await geo.planTour(P.visits, {
-      start: P.fromOffice ? off : null,
-      roundtrip: P.roundtrip,
-      firstIsStart: !P.fromOffice && P.firstIsStart,
-      lastIsEnd: P.lastIsEnd,
+      start: startPt,
+      end: same ? null : endPt,
+      roundtrip: P.endMode === 'return' || !!same,
+      firstIsStart: P.startMode === 'first',
+      lastIsEnd: P.endMode === 'last',
     });
     renderPlanResult();
     $('#p-result').scrollIntoView({ behavior: 'smooth' });
@@ -662,11 +726,11 @@ function renderPlanResult() {
     ${R.approximate ? '<p class="alert">Service d’itinéraire injoignable : distances estimées à vol d’oiseau (+30 %).</p>' : ''}
     <div class="map" id="plan-map"></div>
     <ol class="stops">
-      ${R.start ? `<li><span class="pin office">⌂</span><div class="grow">Départ : ${esc(R.start.label)}</div></li>` : ''}
+      ${R.start ? `<li>${placePin(R.start)}<div class="grow">Départ · ${placeName(R.start)} : ${esc(R.start.label)}</div></li>` : ''}
       ${R.orderedVisits.map((v, i) => { const leg = legs[i + offset]; return `
         <li><span class="pin">${i + 1}</span><div class="grow"><div>${esc(v.label)}</div>
         <small class="muted">${v.ref ? `Réf. ${esc(v.ref)} · ` : ''}${leg ? `${num(leg.km)} km · ${fmtMin(leg.min)}` : 'point de départ'}</small></div></li>`; }).join('')}
-      ${R.roundtrip ? `<li><span class="pin office">⌂</span><div class="grow">Retour : ${esc((R.start || R.ordered[0]).label)}<small class="muted"> · ${legs.length ? `${num(legs[legs.length - 1].km)} km` : ''}</small></div></li>` : ''}
+      ${R.roundtrip || R.end ? (() => { const p = R.end || R.start || R.ordered[0]; const leg = legs[legs.length - 1]; return `<li>${R.end || R.start ? placePin(p) : '<span class="pin">↩</span>'}<div class="grow">${R.end ? `Arrivée · ${placeName(p)}` : 'Retour'} : ${esc(p.label)}<small class="muted"> · ${leg ? `${num(leg.km)} km · ${fmtMin(leg.min)}` : ''}</small></div></li>`; })() : ''}
     </ol>
     <div class="row gap wrap">
       <button class="btn primary" id="p-save">Enregistrer la tournée${me ? '' : ` pour ${esc(nameOf(P.agentId))}`}</button>
@@ -674,14 +738,14 @@ function renderPlanResult() {
       <a class="btn ghost" target="_blank" rel="noopener" href="${gmapsMulti(R)}">Ouvrir dans Google Maps</a>
     </div>`;
   const m = makeMap($('#plan-map', el));
-  drawTour(m, { start: R.start, stops: R.orderedVisits, routeGeo: R.geojson });
+  drawTour(m, { start: R.start, end: R.end, stops: R.orderedVisits, routeGeo: R.geojson });
   $('#p-save').addEventListener('click', (e) => guard(() => saveTour(false), e.target));
   $('#p-save-start')?.addEventListener('click', (e) => guard(() => saveTour(true), e.target));
 }
 
 function gmapsMulti(R) {
   // Google Maps accepte jusqu'à 9 étapes intermédiaires.
-  const pts = [...(R.start ? [R.start] : []), ...R.orderedVisits, ...(R.roundtrip ? [R.start || R.ordered[0]] : [])];
+  const pts = [...(R.start ? [R.start] : []), ...R.orderedVisits, ...(R.end ? [R.end] : R.roundtrip ? [R.start || R.ordered[0]] : [])];
   const ll = (p) => `${p.lat},${p.lon}`;
   const origin = R.start ? ll(R.start) : '';
   const dest = ll(pts[pts.length - 1]);
@@ -697,7 +761,7 @@ async function saveTour(startNow) {
     created_by: S.me.id,
     tour_date: P.date,
     status: 'planned',
-    options: { start: R.start, roundtrip: R.roundtrip, firstIsStart: P.firstIsStart, lastIsEnd: P.lastIsEnd },
+    options: { start: R.start, end: R.end, roundtrip: R.roundtrip, startMode: P.startMode, endMode: P.endMode },
     planned_km: +R.km.toFixed(2),
     planned_min: Math.round(R.min),
     route_geojson: R.geojson,
@@ -767,7 +831,7 @@ async function openTourDetail(id) {
       ${(isAdmin() || (own && t.status === 'planned')) ? '<button class="btn danger ghost" id="d-del">Supprimer</button>' : ''}
     </div>`);
   const mEl = $('#detail-map', md);
-  if (mEl) drawTour(makeMap(mEl), { start: opts.start, stops: t.stops, routeGeo: t.route_geojson, track: t.track });
+  if (mEl) drawTour(makeMap(mEl), { start: opts.start, end: opts.end, stops: t.stops, routeGeo: t.route_geojson, track: t.track });
   $('#validate', md)?.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -953,9 +1017,10 @@ function showInviteLink(email, name, link) {
   $('#inv-share', md)?.addEventListener('click', () => navigator.share({ title: 'Accès aux tournées', text: msg }).catch(() => {}));
 }
 
-function editUser(id) {
+async function editUser(id) {
   const p = profile(id);
   const self = id === S.me.id;
+  let home = await api.getHome(id).catch(() => null);
   const md = modal(`
     <h2>${esc(p.full_name)}</h2><p class="muted">${esc(p.email)}</p>
     <form id="edit-user" class="stack">
@@ -966,16 +1031,39 @@ function editUser(id) {
         <label>Rôle<select name="role" ${self ? 'disabled' : ''}><option value="agent" ${p.role === 'agent' ? 'selected' : ''}>Agent</option><option value="admin" ${p.role === 'admin' ? 'selected' : ''}>Administrateur</option></select></label>
         <label class="check pad"><input type="checkbox" name="electric" ${p.electric ? 'checked' : ''}> Véhicule 100 % électrique</label>
       </div>
+      <label>Domicile <small class="muted">(point de départ possible des tournées ; visible uniquement par l’agent et l’administration)</small>
+        <div class="search">
+          <input type="search" id="u-home" value="${esc(home?.label || '')}" placeholder="Adresse du domicile" autocomplete="off">
+          <ul class="suggest" id="u-home-sug" hidden></ul>
+        </div>
+      </label>
       <label class="check"><input type="checkbox" name="active" ${p.active ? 'checked' : ''} ${self ? 'disabled' : ''}> Compte actif</label>
       <button class="btn primary">Enregistrer</button>
     </form>`);
+  const hIn = $('#u-home', md), hSug = $('#u-home-sug', md);
+  let hRes = [], homeChanged = false;
+  hIn.addEventListener('input', debounce(async () => {
+    homeChanged = true; home = null;
+    hRes = await geo.searchAddress(hIn.value, office()).catch(() => []);
+    hSug.innerHTML = hRes.map((x, i) => `<li data-i="${i}">${esc(x.label)}</li>`).join('');
+    hSug.hidden = !hRes.length;
+  }, 250));
+  hSug.addEventListener('click', (e) => {
+    const li = e.target.closest('li'); if (!li) return;
+    const h = hRes[+li.dataset.i];
+    home = { label: h.label, lat: h.lat, lon: h.lon }; homeChanged = true;
+    hIn.value = h.label; hSug.hidden = true;
+  });
   $('#edit-user', md).addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const patch = { full_name: f.get('full_name').trim(), vehicle: f.get('vehicle').trim(), fiscal_hp: +f.get('fiscal_hp'), electric: !!f.get('electric') };
     if (!self) { patch.role = f.get('role'); patch.active = !!f.get('active'); }
+    if (homeChanged && hIn.value.trim() && !home) return toast('Choisissez le domicile dans la liste proposée.', 'error');
     guard(async () => {
       await api.updateProfile(id, patch);
+      if (homeChanged) await api.saveHome(id, hIn.value.trim() ? home : null);
+      if (S.planner.homeFor === id) S.planner.homeFor = null;
       if (self) Object.assign(S.me, patch);
       md.close(); toast('Profil mis à jour', 'ok'); await adminUsers(); await adminReport();
     }, e.submitter);
@@ -1043,7 +1131,7 @@ async function adminSettings() {
     const r = results[+li.dataset.i];
     guard(async () => {
       S.settings = await api.saveSettings({ office_label: r.label, office_lat: r.lat, office_lon: r.lon });
-      S.planner.fromOffice = true;
+      if (S.planner.startMode === 'free') S.planner.startMode = 'office';
       toast('Adresse de l’étude enregistrée', 'ok'); await adminSettings();
     });
   });

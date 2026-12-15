@@ -154,14 +154,16 @@ export function solveOrder(cost, { start = null, end = null, roundtrip = false }
   return seqOf(best);
 }
 
-// visits : [{label,lat,lon,...}] ; start / end : point ou null.
-// options : { roundtrip, firstIsStart, lastIsEnd }
-export async function planTour(visits, { start = null, roundtrip = false, firstIsStart = false, lastIsEnd = false } = {}) {
+// visits : [{label,lat,lon,...}].
+// start : point de départ fixe hors visites (étude, domicile) ou null.
+// end : point d'arrivée fixe hors visites (étude, domicile) ou null.
+// options : roundtrip (retour au point de départ), firstIsStart / lastIsEnd (1re / dernière visite imposées).
+export async function planTour(visits, { start = null, end = null, roundtrip = false, firstIsStart = false, lastIsEnd = false } = {}) {
   const v = visits.slice();
   let startPt = start;
-  let endPt = null;
+  let endPt = roundtrip ? null : end;
   if (!startPt && firstIsStart && v.length) startPt = v.shift();
-  if (lastIsEnd && !roundtrip && v.length) endPt = v.pop();
+  if (!endPt && lastIsEnd && !roundtrip && v.length) endPt = v.pop();
 
   const pts = [...(startPt ? [startPt] : []), ...v, ...(endPt ? [endPt] : [])];
   const sIdx = startPt ? 0 : null;
@@ -177,9 +179,10 @@ export async function planTour(visits, { start = null, roundtrip = false, firstI
   const routePts = roundtrip ? [...ordered, ordered[0]] : ordered;
   const route = await routeThrough(routePts);
 
-  // Les visites (sans le point de départ « étude ») dans l'ordre optimisé.
-  const orderedVisits = ordered.filter((p) => p !== start);
-  return { ordered, orderedVisits, start: start || null, roundtrip, ...route, approximate: route.approximate || table.approximate };
+  // Les visites seules (sans les points fixes « étude » / « domicile »), dans l'ordre optimisé.
+  const fixedEnd = roundtrip ? null : end;
+  const orderedVisits = ordered.filter((p) => p !== start && p !== fixedEnd);
+  return { ordered, orderedVisits, start: start || null, end: fixedEnd || null, roundtrip, ...route, approximate: route.approximate || table.approximate };
 }
 
 // ---------- Liens de navigation ----------

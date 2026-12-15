@@ -40,6 +40,15 @@ export function createSupabaseBackend(cfg) {
       return data;
     },
 
+    // ----- Domicile (privé : l'agent et les admins) -----
+    async getHome(userId) {
+      return ok(await sb.from('agent_homes').select('label,lat,lon').eq('user_id', userId).maybeSingle());
+    },
+    async saveHome(userId, home) {
+      if (!home) { ok(await sb.from('agent_homes').delete().eq('user_id', userId)); return null; }
+      return ok(await sb.from('agent_homes').upsert({ user_id: userId, label: home.label, lat: home.lat, lon: home.lon, updated_at: new Date().toISOString() }).select('label,lat,lon').single());
+    },
+
     // ----- Paramètres -----
     async getSettings() { return ok(await sb.from('settings').select('*').eq('id', 1).single()); },
     async saveSettings(patch) { return ok(await sb.from('settings').update(patch).eq('id', 1).select().single()); },

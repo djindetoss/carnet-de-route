@@ -84,6 +84,14 @@ export function createLocalBackend() {
       return { ok: true, id: p.id, demo: true };
     },
 
+    // ----- Domicile -----
+    async getHome(userId) { return clone((db.homes ||= {})[userId] || null); },
+    async saveHome(userId, home) {
+      db.homes ||= {};
+      if (home) db.homes[userId] = { label: home.label, lat: home.lat, lon: home.lon }; else delete db.homes[userId];
+      save(); return clone(home);
+    },
+
     // ----- Paramètres -----
     async getSettings() { return clone(db.settings); },
     async saveSettings(patch) { Object.assign(db.settings, patch); save(); return clone(db.settings); },
