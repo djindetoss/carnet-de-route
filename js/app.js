@@ -918,7 +918,7 @@ async function viewDashboard(view) {
     <section class="card">
       <div class="row between">
         <div><h2>Tableau de bord</h2><p class="muted">${esc(p.full_name)} · ${esc(p.vehicle || 'véhicule à renseigner')} · ${p.fiscal_hp} CV${p.electric ? ' · électrique' : ''}</p></div>
-        <button class="btn primary" id="d-print">Imprimer le relevé de ${monthLabel(f.month)}</button>
+        <div class="row gap wrap"><button class="btn primary" id="d-pdf">Relevé PDF · ${monthLabel(f.month)}</button><button class="btn" id="d-print">Imprimer</button></div>
       </div>
       <div class="grid2">
         ${isAdmin() ? `<label>Agent<select id="d-agent">${S.profiles.filter((x) => x.active || x.id === p.id).map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.full_name)}</option>`).join('')}</select></label>` : ''}
@@ -952,6 +952,7 @@ async function viewDashboard(view) {
   $('#d-agent')?.addEventListener('change', (e) => { f.agent = e.target.value; go('bilan'); });
   $('#d-month').addEventListener('change', (e) => { f.month = e.target.value || monthISO(); go('bilan'); });
   $('#d-print').addEventListener('click', (e) => guard(() => printStatement(p.id, f.month), e.target));
+  $('#d-pdf').addEventListener('click', (e) => guard(() => pdfStatement(p.id, f.month), e.target));
   bindTourRows(view);
   bindChart(view);
 }
@@ -1000,6 +1001,58 @@ function bindChart(root) {
       g.addEventListener('mouseleave', () => { tip.hidden = true; });
     });
   });
+}
+
+// Données du relevé mensuel, mises en forme pour le PDF.
+async function statementData(agentId, ym) {
+  const p = profile(agentId) || S.me;
+  const year = ym.slice(0, 4);
+  const tours = await api.listTours({ agentId, from: `${year}-01-01`, to: monthEnd(ym), status: 'done' });
+  const M = agentMonth(tours, p, ym);
+  const B = bareme();
+  const row = rowFor(p.fiscal_hp, B);
+  const trajet = (t) => `${placeName(t.options?.start) || 'Libre'}${t.options?.end ? ` > ${placeName(t.options.end)}` : t.options?.roundtrip ? ' > retour' : ''}`;
+  return {
+    office: { initials: brandInitials(), name: brandName(), sub: brandSub(), address: office()?.label || '' },
+    month: monthLabel(ym),
+    agent: { name: p.full_name, email: p.email || '', vehicle: p.vehicle || '-', power: `${p.fiscal_hp} CV${p.electric ? ' - 100 % électrique' : ''}` },
+    rows: M.inMonth.map((t) => [
+      new Date(t.tour_date + 'T12:00').toLocaleDateString('fr-FR'), trajet(t), `${t.stops_done ?? 0}/${t.stops_count ?? 0}`,
+      t.planned_km != null ? num(t.planned_km) : '-', t.tracked_km > 0 ? num(t.tracked_km) : '-',
+      t.validated_km != null ? num(t.validated_km) : 'en attente', num(kmRetained(t)),
+    ]),
+    totalLabel: `Total du mois · ${M.inMonth.length} tournée(s)`, totalStops: String(M.stops), totalKm: `${num(M.km)} km`,
+    calc: [
+      [`Kilomètres cumulés en ${year} avant ce mois`, `${num(M.before)} km`],
+      ['Kilomètres du mois', `${num(M.km)} km`],
+      [`Barème : ${B.label} ${B.year}, ${row.cv} CV${row.cv === 7 ? ' et +' : ''}${p.electric ? `, +${Math.round((B.electric_bonus || 0) * 100)} % électrique` : ''}`,
+        `jusqu'à 5 000 km : d x ${row.a1} · 5 001 à 20 000 km : d x ${row.a2} + ${row.b2} · au-delà : d x ${row.a3}`],
+    ],
+    amountLabel: `Indemnité du mois${M.unvalidated ? ' (provisoire)' : ''}`, amount: fmtEur(M.amount),
+    notes: [
+      ...(M.unvalidated ? [`${M.unvalidated} tournée(s) en attente de validation : montant provisoire, calculé sur les kilomètres GPS (à défaut prévus).`] : []),
+      "Indemnité du mois = barème(cumul annuel en fin de mois) - barème(cumul annuel en début de mois). Km retenus = km validés par l'étude, à défaut km GPS, à défaut km prévus.",
+    ],
+    generated: `Document généré le ${new Date().toLocaleDateString('fr-FR')} à ${fmtTime(new Date())}.`,
+    fileName: `Releve-km-${p.full_name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '-')}-${ym}.pdf`,
+  };
+}
+async function pdfStatement(agentId, ym) {
+  const d = await statementData(agentId, ym);
+  const { downloadStatements } = await import('./pdf.js');
+  await downloadStatements([d], d.fileName);
+  toast('Relevé PDF téléchargé', 'ok');
+}
+async function pdfAllStatements(ym) {
+  const list = [];
+  for (const p of S.profiles.filter((x) => x.active)) {
+    const d = await statementData(p.id, ym);
+    if (d.rows.length) list.push(d);
+  }
+  if (!list.length) return toast('Aucune tournée terminée ce mois-ci.', 'error');
+  const { downloadStatements } = await import('./pdf.js');
+  await downloadStatements(list, `Releves-km-${ym}.pdf`);
+  toast(`${list.length} relevé(s) dans un seul PDF`, 'ok');
 }
 
 // Relevé mensuel imprimable (agent ou admin) : détail des tournées, calcul de l'indemnité, signatures.
@@ -1115,7 +1168,8 @@ async function adminReport() {
     <div class="row gap wrap end">
       <label>Mois<input type="month" id="r-month" value="${ym}"></label>
       <button class="btn" id="r-csv">Exporter CSV</button>
-      <button class="btn" id="r-print">Imprimer / PDF</button>
+      <button class="btn" id="r-pdf-all">Relevés PDF (tous les agents)</button>
+      <button class="btn" id="r-print">Imprimer le rapport</button>
     </div>
     <div class="print-area" id="r-print-area">
       <h3 class="print-only">${esc(brandName())} — Indemnités kilométriques — ${monthLabel(ym)}</h3>
@@ -1124,7 +1178,7 @@ async function adminReport() {
         <tbody>${rows.map((r) => `
           <tr><td>${esc(r.p.full_name)}${r.unvalidated ? `<br><small class="warn-txt">${r.unvalidated} tournée(s) non validée(s)</small>` : ''}</td>
           <td>${esc(r.p.vehicle || '—')}<br><small class="muted">${r.p.fiscal_hp} CV${r.p.electric ? ' · élec. +' + Math.round((B.electric_bonus || 0) * 100) + ' %' : ''}</small></td>
-          <td class="r">${r.inMonth.length}</td><td class="r">${num(r.km)}</td><td class="r">${num(r.before, 0)}</td><td class="r"><b>${fmtEur(r.amount)}</b><br><button class="btn link sm no-print" data-statement="${r.p.id}">Relevé</button></td></tr>`).join('')}
+          <td class="r">${r.inMonth.length}</td><td class="r">${num(r.km)}</td><td class="r">${num(r.before, 0)}</td><td class="r"><b>${fmtEur(r.amount)}</b><br><span class="no-print"><button class="btn link sm" data-pdf="${r.p.id}">PDF</button> · <button class="btn link sm" data-statement="${r.p.id}">Imprimer</button></span></td></tr>`).join('')}
         </tbody>
         <tfoot><tr><td colspan="2">Total</td><td class="r">${tot.n}</td><td class="r">${num(tot.km)}</td><td></td><td class="r"><b>${fmtEur(tot.amount)}</b></td></tr></tfoot>
       </table></div>
@@ -1132,6 +1186,8 @@ async function adminReport() {
     </div>`;
   $('#r-month').addEventListener('change', (e) => { S.reportMonth = e.target.value || monthISO(); guard(adminReport); });
   $$('[data-statement]', el).forEach((b) => b.addEventListener('click', () => guard(() => printStatement(b.dataset.statement, ym), b)));
+  $$('[data-pdf]', el).forEach((b) => b.addEventListener('click', () => guard(() => pdfStatement(b.dataset.pdf, ym), b)));
+  $('#r-pdf-all').addEventListener('click', (e) => guard(() => pdfAllStatements(ym), e.target));
   $('#r-csv').addEventListener('click', () => exportCsv(ym, rows, tours.filter((t) => t.tour_date.startsWith(ym))));
   $('#r-print').addEventListener('click', () => { document.body.classList.add('printing-report'); window.print(); setTimeout(() => document.body.classList.remove('printing-report'), 500); });
 }
