@@ -92,16 +92,11 @@ function page(doc, autoTable, d) {
   doc.setFontSize(7); doc.text(T(d.generated), M, H - 8);
 }
 
-// statements : tableau de relevés (un par page / agent). Télécharge le fichier.
-export async function downloadStatements(statements, filename) {
+// statements : tableau de relevés (un par page). Renvoie le PDF (Blob) ; l'app propose ensuite partage / téléchargement.
+export async function statementsPdf(statements, title) {
   const { jsPDF, autoTable } = await loadLibs();
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   statements.forEach((d, i) => { if (i) doc.addPage(); page(doc, autoTable, d); });
-  doc.setProperties({ title: filename.replace(/\.pdf$/, ''), creator: 'Tournées' });
-  const blob = doc.output('blob');
-  // Téléchargement (sur iPhone, le PDF s'ouvre avec le bouton Partager / Enregistrer).
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = filename;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  doc.setProperties({ title, creator: 'Tournées' });
+  return doc.output('blob');
 }

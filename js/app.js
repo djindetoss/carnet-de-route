@@ -1020,7 +1020,7 @@ async function viewDashboard(view) {
           <td>${esc(M.drivers.join(', ') || '—')}</td>
           <td class="r">${M.inMonth.length}</td><td class="r">${num(M.km)}${M.adjust ? `<br><small class="muted">−${num(M.adjust)} domicile</small>` : ''}</td>
           <td class="r"><b>${fmtEur(M.amount)}</b></td>
-          <td class="row gap"><button class="btn sm primary" data-vpdf="${v.id}">PDF</button><button class="btn sm" data-vprint="${v.id}">Imprimer</button></td></tr>`).join('')}
+          <td class="row gap"><button class="btn sm primary" data-vpdf="${v.id}">PDF</button><button class="btn sm" data-vxlsx="${v.id}">Excel</button><button class="btn sm" data-vprint="${v.id}">Imprimer</button></td></tr>`).join('')}
         </tbody></table></div>
     </section>` : ''}
 
@@ -1042,6 +1042,7 @@ async function viewDashboard(view) {
   $('#d-month').addEventListener('change', (e) => { f.month = e.target.value || monthISO(); go('bilan'); });
   $$('[data-vpdf]', view).forEach((b) => b.addEventListener('click', () => guard(() => pdfStatement(b.dataset.vpdf, f.month), b)));
   $$('[data-vprint]', view).forEach((b) => b.addEventListener('click', () => guard(() => printStatement(b.dataset.vprint, f.month), b)));
+  $$('[data-vxlsx]', view).forEach((b) => b.addEventListener('click', () => guard(() => xlsxStatement(b.dataset.vxlsx, f.month), b)));
   bindTourRows(view);
   bindChart(view);
 }
@@ -1109,8 +1110,13 @@ async function statementData(vehId, ym) {
   const trajet = (t) => `${placeName(t.options?.start) || 'Libre'}${t.options?.end ? ` > ${placeName(t.options.end)}` : t.options?.roundtrip ? ' > retour' : ''}`;
   const who = (t) => `${nameOf(t.agent_id)}${t.crew?.length ? `\n+ ${crewNames(t)}` : ''}\n${trajet(t)}`;
   const slug = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '');
+  const detail = M.inMonth.map((t) => ({
+    date: new Date(t.tour_date + 'T12:00'), driver: nameOf(t.agent_id), crew: crewNames(t), trajet: trajet(t),
+    addresses: addresses(t).split('\n').join(' ; '), visits: `${t.stops_done ?? 0}/${t.stops_count ?? 0}`,
+    planned: t.planned_km != null ? +(+t.planned_km).toFixed(1) : null, adjust: +homeAdjust(t).toFixed(1), km: +kmIk(t).toFixed(1),
+  }));
   return {
-    v, owner, M, year, row,
+    v, owner, M, year, row, detail,
     office: { initials: brandInitials(), name: brandName(), sub: brandSub(), address: office()?.label || '' },
     month: monthLabel(ym),
     agentLabel: 'Bénéficiaire', signLabel: 'Le bénéficiaire',
@@ -1139,9 +1145,8 @@ async function statementData(vehId, ym) {
 }
 async function pdfStatement(vehId, ym) {
   const d = await statementData(vehId, ym);
-  const { downloadStatements } = await import('./pdf.js');
-  await downloadStatements([d], d.fileName);
-  toast('Relevé PDF téléchargé', 'ok');
+  const { statementsPdf } = await import('./pdf.js');
+  deliverFile(await statementsPdf([d], d.fileName.replace(/\.pdf$/, '')), d.fileName, 'Relevé PDF');
 }
 async function pdfAllStatements(ym) {
   const tours = await api.listTours({ from: ym + '-01', to: monthEnd(ym), status: 'done' });
@@ -1151,9 +1156,78 @@ async function pdfAllStatements(ym) {
     if (d.rows.length) list.push(d);
   }
   if (!list.length) return toast('Aucune tournée terminée ce mois-ci.', 'error');
-  const { downloadStatements } = await import('./pdf.js');
-  await downloadStatements(list, `Releves-IK-${ym}.pdf`);
-  toast(`${list.length} relevé(s) dans un seul PDF`, 'ok');
+  const { statementsPdf } = await import('./pdf.js');
+  deliverFile(await statementsPdf(list, `Releves-IK-${ym}`), `Releves-IK-${ym}.pdf`, `${list.length} relevé(s) PDF`);
+}
+
+// Relevé d'un véhicule au format Excel (mêmes chiffres que le PDF, en nombres calculables).
+async function xlsxStatement(vehId, ym) {
+  const D = await statementData(vehId, ym);
+  const rows = [
+    [brandName()], [`${brandSub()}${office() ? ' · ' + office().label : ''}`], [],
+    ['Relevé des indemnités kilométriques', D.month],
+    ['Bénéficiaire', D.agent.name], ['Véhicule', D.agent.vehicle], ['Puissance fiscale', D.agent.power], [],
+    ['Date', 'Conducteur', 'Accompagnant(s)', 'Trajet', 'Adresses', 'Visites', 'Km prévus', 'Km retenus'],
+  ];
+  const head = rows.length;
+  D.detail.forEach((x) => rows.push([x.date, x.driver, x.crew, x.trajet, x.addresses, x.visits, x.planned, x.km]));
+  rows.push(['Total', '', '', '', `${D.M.inMonth.length} tournée(s)`, D.M.stops, null, +D.M.km.toFixed(1)]);
+  const calcStart = rows.length + 1;
+  rows.push([], [`Km cumulés en ${D.year} avec ce véhicule avant ce mois`, +D.M.before.toFixed(1)], ['Km du mois', +D.M.km.toFixed(1)]);
+  if (D.M.adjust > 0) rows.push([`Dont règle domicile-travail (${ruleText()}) : km déjà déduits`, +D.M.adjust.toFixed(1)]);
+  D.calc.filter(([a]) => a.startsWith('Barème')).forEach(([a, b]) => rows.push([a, b]));
+  rows.push([D.amountLabel, +D.M.amount.toFixed(2)]);
+  const cellFormats = {};
+  for (let r = calcStart; r < rows.length; r++) cellFormats[`B${r + 1}`] = r === rows.length - 1 ? 'eur' : 'km';
+  const { buildXlsx } = await import('./xlsx-export.js');
+  const blob = await buildXlsx([{ name: 'Relevé', rows, fromRow: head, formats: { 0: 'date', 6: 'km', 7: 'km' }, cellFormats, widths: [12, 18, 18, 18, 70, 8, 10, 11] }]);
+  deliverFile(blob, D.fileName.replace(/\.pdf$/, '.xlsx'), 'Relevé Excel');
+}
+
+// Rapport du mois (administration) : synthèse par véhicule + détail des tournées.
+async function xlsxReport(ym) {
+  const rep = S.lastReport;
+  const tours = (await api.listTours({ from: ym + '-01', to: monthEnd(ym), status: 'done' })).sort((a, b) => a.tour_date.localeCompare(b.tour_date));
+  const stops = tours.length ? await api.listStops(tours.map((t) => t.id)) : [];
+  const addr = (t) => stops.filter((x) => x.tour_id === t.id).sort((a, b) => a.position - b.position).map((x, i) => `${i + 1}. ${x.label}${x.status === 'done' ? '' : ` (${STATUS[x.status].label.toLowerCase()})`}`).join(' ; ');
+  const trajet = (t) => `${placeName(t.options?.start) || 'Libre'}${t.options?.end ? ` > ${placeName(t.options.end)}` : t.options?.roundtrip ? ' > retour' : ''}`;
+  const synth = [
+    [`${brandName()} — Indemnités kilométriques — ${monthLabel(ym)}`], [],
+    ['Bénéficiaire', 'Véhicule', 'CV', 'Électrique', 'Conducteur(s)', 'Tournées', 'Km du mois', 'Dont ajustement domicile', `Cumul ${ym.slice(0, 4)} avant`, 'Indemnité'],
+    ...rep.rows.map((x) => [nameOf(x.v.owner_id), vehicleName(x.v), x.v.fiscal_hp, x.v.electric ? 'oui' : 'non', x.drivers.join(', '), x.inMonth.length, +x.km.toFixed(1), +x.adjust.toFixed(1), +x.before.toFixed(1), +x.amount.toFixed(2)]),
+  ];
+  synth.push(['Total', '', '', '', '', rep.rows.reduce((a, x) => a + x.inMonth.length, 0), +rep.rows.reduce((a, x) => a + x.km, 0).toFixed(1), null, null, +rep.rows.reduce((a, x) => a + x.amount, 0).toFixed(2)]);
+  const detail = [
+    ['Date', 'Conducteur', 'Accompagnant(s)', 'Véhicule', 'Bénéficiaire IK', 'Trajet', 'Adresses', 'Visites', 'Km prévus', 'Km retenus'],
+    ...tours.map((t) => [new Date(t.tour_date + 'T12:00'), nameOf(t.agent_id), crewNames(t), vehicleName(vehicleOf(t)), nameOf(vehicleOf(t)?.owner_id), trajet(t), addr(t), `${t.stops_done ?? 0}/${t.stops_count ?? 0}`, t.planned_km != null ? +(+t.planned_km).toFixed(1) : null, +kmIk(t).toFixed(1)]),
+  ];
+  const { buildXlsx } = await import('./xlsx-export.js');
+  const blob = await buildXlsx([
+    { name: 'Synthèse', rows: synth, fromRow: 3, formats: { 6: 'km', 7: 'km', 8: 'km', 9: 'eur' }, widths: [22, 26, 5, 10, 28, 9, 11, 14, 14, 12] },
+    { name: 'Tournées', rows: detail, fromRow: 1, formats: { 0: 'date', 8: 'km', 9: 'km' }, widths: [12, 18, 18, 22, 18, 18, 80, 8, 10, 11] },
+  ]);
+  deliverFile(blob, `Indemnites-km-${ym}.xlsx`, 'Rapport Excel');
+}
+
+// Fichier prêt : partage direct (WhatsApp, Mail… sur téléphone) ou téléchargement.
+// Le partage passe par un 2e appui : les téléphones n'autorisent l'ouverture de la feuille de partage que sur un geste de l'utilisateur.
+function deliverFile(blob, filename, what) {
+  const file = new File([blob], filename, { type: blob.type });
+  const canShare = !!navigator.canShare?.({ files: [file] });
+  const url = URL.createObjectURL(blob);
+  const md = modal(`
+    <h2>${esc(what)} prêt</h2>
+    <p class="muted">${esc(filename)} · ${Math.max(1, Math.round(blob.size / 1024))} Ko</p>
+    <div class="row gap wrap mt">
+      ${canShare ? '<button class="btn primary" id="f-share">Partager… (WhatsApp, Mail, Drive…)</button>' : ''}
+      <a class="btn ${canShare ? '' : 'primary'}" id="f-dl" href="${url}" download="${esc(filename)}">Télécharger</a>
+    </div>
+    ${canShare ? '' : '<p class="muted small mt">Pour l’envoyer par e-mail ou WhatsApp : téléchargez-le, puis joignez-le à votre message. Sur téléphone, le bouton « Partager » est proposé directement.</p>'}
+    <p class="muted small">Ce document contient des adresses de personnes visitées : ne l’envoyez qu’à des destinataires autorisés (étude, expert-comptable).</p>`);
+  $('#f-share', md)?.addEventListener('click', () => {
+    navigator.share({ files: [file], title: filename }).then(() => md.close()).catch((e) => { if (e.name !== 'AbortError') toast('Partage impossible : utilisez « Télécharger ».', 'error'); });
+  });
+  $('#f-dl', md).addEventListener('click', () => setTimeout(() => md.close(), 300));
 }
 
 // Relevé mensuel imprimable : mêmes données que le PDF.
@@ -1254,7 +1328,7 @@ async function adminReport() {
   el.innerHTML = `
     <div class="row gap wrap end">
       <label>Mois<input type="month" id="r-month" value="${ym}"></label>
-      <button class="btn" id="r-csv">Exporter CSV</button>
+      <button class="btn" id="r-xlsx">Excel du mois</button>
       <button class="btn" id="r-pdf-all">Relevés PDF (tous les véhicules)</button>
       <button class="btn" id="r-print">Imprimer le rapport</button>
     </div>
@@ -1266,7 +1340,7 @@ async function adminReport() {
           <tr><td>${esc(nameOf(r.v.owner_id))}${r.unvalidated ? `<br><small class="warn-txt">${r.unvalidated} tournée(s) non validée(s)</small>` : ''}</td>
           <td>${esc(vehicleName(r.v))}<br><small class="muted">${r.v.fiscal_hp} CV${r.v.electric ? ' · élec. +' + Math.round((B.electric_bonus || 0) * 100) + ' %' : ''}</small></td>
           <td>${esc(r.drivers.join(', ') || '—')}</td>
-          <td class="r">${r.inMonth.length}</td><td class="r">${num(r.km)}${r.adjust ? `<br><small class="muted">−${num(r.adjust)} domicile</small>` : ''}</td><td class="r">${num(r.before, 0)}</td><td class="r"><b>${fmtEur(r.amount)}</b><br><span class="no-print"><button class="btn link sm" data-pdf="${r.v.id}">PDF</button> · <button class="btn link sm" data-statement="${r.v.id}">Imprimer</button></span></td></tr>`).join('')}
+          <td class="r">${r.inMonth.length}</td><td class="r">${num(r.km)}${r.adjust ? `<br><small class="muted">−${num(r.adjust)} domicile</small>` : ''}</td><td class="r">${num(r.before, 0)}</td><td class="r"><b>${fmtEur(r.amount)}</b><br><span class="no-print"><button class="btn link sm" data-pdf="${r.v.id}">PDF</button> · <button class="btn link sm" data-xlsx="${r.v.id}">Excel</button> · <button class="btn link sm" data-statement="${r.v.id}">Imprimer</button></span></td></tr>`).join('')}
         </tbody>
         <tfoot><tr><td colspan="3">Total</td><td class="r">${tot.n}</td><td class="r">${num(tot.km)}</td><td></td><td class="r"><b>${fmtEur(tot.amount)}</b></td></tr></tfoot>
       </table></div>
@@ -1276,28 +1350,9 @@ async function adminReport() {
   $$('[data-statement]', el).forEach((b) => b.addEventListener('click', () => guard(() => printStatement(b.dataset.statement, ym), b)));
   $$('[data-pdf]', el).forEach((b) => b.addEventListener('click', () => guard(() => pdfStatement(b.dataset.pdf, ym), b)));
   $('#r-pdf-all').addEventListener('click', (e) => guard(() => pdfAllStatements(ym), e.target));
-  $('#r-csv').addEventListener('click', () => exportCsv(ym, rows, tours.filter((t) => t.tour_date.startsWith(ym))));
+  $$('[data-xlsx]', el).forEach((b) => b.addEventListener('click', () => guard(() => xlsxStatement(b.dataset.xlsx, ym), b)));
+  $('#r-xlsx').addEventListener('click', (e) => guard(() => xlsxReport(ym), e.target));
   $('#r-print').addEventListener('click', () => { document.body.classList.add('printing-report'); window.print(); setTimeout(() => document.body.classList.remove('printing-report'), 500); });
-}
-
-function exportCsv(ym, rows, tours) {
-  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const n = (v) => String((+v || 0).toFixed(2)).replace('.', ',');
-  const lines = [
-    ['Synthèse', monthLabel(ym)].map(q).join(';'),
-    ['Bénéficiaire', 'E-mail', 'Véhicule', 'CV', 'Électrique', 'Conducteur(s)', 'Tournées', 'Km du mois', 'Dont ajustement domicile', 'Cumul avant', 'Indemnité (€)'].map(q).join(';'),
-    ...rows.map((r) => [q(nameOf(r.v.owner_id)), q(r.owner?.email), q(vehicleName(r.v)), r.v.fiscal_hp, r.v.electric ? 'oui' : 'non', q(r.drivers.join(', ')), r.inMonth.length, n(r.km), n(r.adjust), n(r.before), n(r.amount)].join(';')),
-    '',
-    ['Détail des tournées'].map(q).join(';'),
-    ['Date', 'Conducteur', 'Accompagnant(s)', 'Véhicule', 'Bénéficiaire IK', 'Adresses traitées', 'Km prévus', 'Km GPS', 'Km validés', 'Km retenus', 'Ajustement domicile', 'Km IK', 'Source', 'Commentaire'].map(q).join(';'),
-    ...tours.sort((a, b) => a.tour_date.localeCompare(b.tour_date)).map((t) => [t.tour_date, q(nameOf(t.agent_id)), q(crewNames(t)), q(vehicleName(vehicleOf(t))), q(nameOf(vehicleOf(t)?.owner_id)), `${t.stops_done}/${t.stops_count}`, n(t.planned_km), n(t.tracked_km), t.validated_km == null ? '' : n(t.validated_km), n(kmRetained(t)), n(homeAdjust(t)), n(kmIk(t)), kmSource(t), q(t.validation_note)].join(';')),
-  ];
-  const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `indemnites-km-${ym}.csv`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 async function adminUsers() {
