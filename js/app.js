@@ -1423,13 +1423,12 @@ async function adminVehicles() {
   el.innerHTML = `
     <p class="muted small">Les indemnités kilométriques sont calculées par véhicule et versées à son <b>propriétaire</b>, quel que soit le conducteur.</p>
     <div class="table-wrap"><table class="table">
-      <thead><tr><th>Véhicule</th><th>Propriétaire (bénéficiaire IK)</th><th>Puissance</th><th>Énergie</th><th class="r">Conso.</th><th>Statut</th><th></th></tr></thead>
+      <thead><tr><th>Véhicule</th><th>Propriétaire (bénéficiaire IK)</th><th>Puissance</th><th>Énergie</th><th>Statut</th><th></th></tr></thead>
       <tbody>${S.vehicles.map((v) => `<tr class="${v.active ? '' : 'inactive'}">
         <td>${esc(v.label)}${v.plate ? `<br><small class="muted">${esc(v.plate)}</small>` : ''}</td>
         <td>${esc(nameOf(v.owner_id))}</td><td>${v.fiscal_hp} CV</td><td>${ENERGY[v.energy] || v.energy}</td>
-        <td class="r">${v.consumption != null ? `${num(v.consumption)} ${v.energy === 'electrique' ? 'kWh' : 'L'}/100` : '—'}</td>
         <td>${v.active ? 'Actif' : 'Retiré'}</td>
-        <td><button class="btn sm" data-veh="${v.id}">Modifier</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Aucun véhicule.</td></tr>'}
+        <td><button class="btn sm" data-veh="${v.id}">Modifier</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">Aucun véhicule.</td></tr>'}
       </tbody></table></div>
     <button class="btn primary mt" id="v-add">Ajouter un véhicule</button>`;
   $$('[data-veh]', el).forEach((b) => b.addEventListener('click', () => vehicleForm(S.vehicles.find((v) => v.id === b.dataset.veh))));
@@ -1437,7 +1436,7 @@ async function adminVehicles() {
 }
 
 function vehicleForm(v) {
-  const x = v || { label: '', plate: '', owner_id: S.me.id, fiscal_hp: 5, energy: 'essence', consumption: null, active: true };
+  const x = v || { label: '', plate: '', owner_id: S.me.id, fiscal_hp: 5, energy: 'essence', active: true };
   const md = modal(`
     <h2>${v ? 'Modifier le véhicule' : 'Nouveau véhicule'}</h2>
     <form id="veh-form" class="stack">
@@ -1447,7 +1446,6 @@ function vehicleForm(v) {
         <label>Propriétaire (bénéficiaire des IK)<select name="owner_id">${S.profiles.map((p) => `<option value="${p.id}" ${p.id === x.owner_id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select></label>
         <label>Puissance fiscale (CV)<input type="number" name="fiscal_hp" min="1" max="20" value="${x.fiscal_hp}" required></label>
         <label>Énergie<select name="energy">${Object.entries(ENERGY).map(([k, l]) => `<option value="${k}" ${k === x.energy ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-        <label>Consommation moyenne <small class="muted">(L ou kWh / 100 km, facultatif)</small><input type="number" step="0.1" min="0" name="consumption" value="${x.consumption ?? ''}"></label>
       </div>
       <label class="check"><input type="checkbox" name="active" ${x.active ? 'checked' : ''}> Véhicule en service</label>
       <p class="muted small">Un véhicule retiré n’est plus proposé dans le planificateur ; son historique et ses indemnités sont conservés.</p>
@@ -1456,7 +1454,7 @@ function vehicleForm(v) {
   $('#veh-form', md).addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const row = { id: v?.id, label: f.get('label').trim(), plate: f.get('plate').trim(), owner_id: f.get('owner_id'), fiscal_hp: +f.get('fiscal_hp'), energy: f.get('energy'), consumption: f.get('consumption') === '' ? null : +f.get('consumption'), active: !!f.get('active') };
+    const row = { id: v?.id, label: f.get('label').trim(), plate: f.get('plate').trim(), owner_id: f.get('owner_id'), fiscal_hp: +f.get('fiscal_hp'), energy: f.get('energy'), active: !!f.get('active') };
     guard(async () => {
       await api.saveVehicle(row);
       md.close(); toast('Véhicule enregistré', 'ok');

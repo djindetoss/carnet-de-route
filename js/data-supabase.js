@@ -43,7 +43,7 @@ export function createSupabaseBackend(cfg) {
     // ----- Véhicules -----
     async listVehicles() { return ok(await sb.from('vehicles').select('*').order('label')); },
     async saveVehicle(v) {
-      const row = { label: v.label, plate: v.plate || '', owner_id: v.owner_id, fiscal_hp: v.fiscal_hp, energy: v.energy, consumption: v.consumption ?? null, active: v.active !== false };
+      const row = { label: v.label, plate: v.plate || '', owner_id: v.owner_id, fiscal_hp: v.fiscal_hp, energy: v.energy, active: v.active !== false };
       if (v.id) return ok(await sb.from('vehicles').update(row).eq('id', v.id).select().single());
       return ok(await sb.from('vehicles').insert(row).select().single());
     },

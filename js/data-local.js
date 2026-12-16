@@ -11,9 +11,9 @@ function seed() {
   const a2 = { id: uid(), email: 'julie.agent@etude.demo', full_name: 'Julie Lefebvre', role: 'agent', vehicle: 'Peugeot e-208', fiscal_hp: 3, electric: true, active: true, status: 'active' };
 
   // Parc : la Suzuki et la Mini appartiennent à Maître ADJAGBA (IK pour elle), la e-208 à Julie.
-  const vSuzuki = { id: uid(), label: 'Suzuki Swift', plate: '', owner_id: admin.id, fiscal_hp: 4, energy: 'essence', electric: false, consumption: 5.5, active: true };
-  const vMini = { id: uid(), label: 'Mini Countryman (LOA)', plate: '', owner_id: admin.id, fiscal_hp: 6, energy: 'essence', electric: false, consumption: 6.5, active: true };
-  const vJulie = { id: uid(), label: 'Peugeot e-208', plate: '', owner_id: a2.id, fiscal_hp: 3, energy: 'electrique', electric: true, consumption: 15, active: true };
+  const vSuzuki = { id: uid(), label: 'Suzuki Swift', plate: '', owner_id: admin.id, fiscal_hp: 4, energy: 'essence', electric: false, active: true };
+  const vMini = { id: uid(), label: 'Mini Countryman (LOA)', plate: '', owner_id: admin.id, fiscal_hp: 6, energy: 'essence', electric: false, active: true };
+  const vJulie = { id: uid(), label: 'Peugeot e-208', plate: '', owner_id: a2.id, fiscal_hp: 3, energy: 'electrique', electric: true, active: true };
   admin.default_vehicle_id = vMini.id; a1.default_vehicle_id = vSuzuki.id; a2.default_vehicle_id = vJulie.id;
 
   // Quelques tournées terminées sur les deux derniers mois, pour le rapport.
