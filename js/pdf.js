@@ -19,7 +19,8 @@ const T = (s) => String(s ?? '')
   .replace(/≤/g, '<=').replace(/≥/g, '>=').replace(/→/g, '>').replace(/−/g, '-')
   .replace(/[’‘]/g, "'");
 
-const NAVY = [26, 46, 74], CORAL = [224, 92, 58], MUTED = [90, 103, 122], LINE = [213, 219, 228], SOFT = [240, 242, 245];
+// Charte de l'étude : anthracite + bordeaux
+const NAVY = [47, 42, 44], CORAL = [138, 47, 80], MUTED = [111, 101, 105], LINE = [229, 221, 224], SOFT = [244, 238, 241];
 
 function page(doc, autoTable, d) {
   const W = doc.internal.pageSize.getWidth(), M = 15;

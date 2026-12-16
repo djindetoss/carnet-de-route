@@ -80,12 +80,12 @@ function drawTour(m, { start, end, stops, routeGeo, track }) {
   const bounds = [];
   if (routeGeo?.coordinates?.length) {
     const ll = routeGeo.coordinates.map(([lon, lat]) => [lat, lon]);
-    L.polyline(ll, { color: '#1a2e4a', weight: 4, opacity: 0.55, dashArray: '8 8' }).addTo(m);
+    L.polyline(ll, { color: '#8a2f50', weight: 4, opacity: 0.7, dashArray: '8 8' }).addTo(m);
     bounds.push(...ll);
   }
   if (track?.length) {
     const ll = track.map((p) => [p[0], p[1]]);
-    L.polyline(ll, { color: '#e05c3a', weight: 4 }).addTo(m);
+    L.polyline(ll, { color: '#4f1b2f', weight: 4 }).addTo(m);
     bounds.push(...ll);
   }
   for (const p of [start, end].filter(Boolean)) {
@@ -468,7 +468,7 @@ function viewActive(view) {
   drawTour(m, { start: opts.start, end: opts.end, stops: t.stops, routeGeo: t.route_geojson });
   live = {
     map: m,
-    track: L.polyline((S.tracker?.points || []).map((p) => [p[0], p[1]]), { color: '#e05c3a', weight: 4 }).addTo(m),
+    track: L.polyline((S.tracker?.points || []).map((p) => [p[0], p[1]]), { color: '#4f1b2f', weight: 4 }).addTo(m),
     me: null,
     nxt,
     arrivedNotified: false,
