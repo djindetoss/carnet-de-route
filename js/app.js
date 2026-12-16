@@ -1280,7 +1280,7 @@ async function viewAdmin(view) {
   view.innerHTML = `
     <details class="card fold" open id="a-live"><summary><h2>Tournées en cours</h2></summary><div class="body"></div></details>
     <details class="card fold" open id="a-report"><summary><h2>Rapport mensuel des indemnités kilométriques</h2></summary><div class="body"></div></details>
-    <details class="card fold" id="a-users"><summary><h2>Agents &amp; invitations</h2></summary><div class="body"></div></details>
+    <details class="card fold" id="a-users"><summary><h2>Agents, administrateurs &amp; invitations</h2></summary><div class="body"></div></details>
     <details class="card fold" id="a-vehicles"><summary><h2>Véhicules</h2></summary><div class="body"></div></details>
     <details class="card fold" id="a-settings"><summary><h2>Paramètres de l’étude &amp; barème</h2></summary><div class="body"></div></details>`;
   await Promise.all([adminLive(), adminReport(), adminUsers(), adminVehicles(), adminSettings()]);
@@ -1355,31 +1355,39 @@ async function adminReport() {
   $('#r-print').addEventListener('click', () => { document.body.classList.add('printing-report'); window.print(); setTimeout(() => document.body.classList.remove('printing-report'), 500); });
 }
 
+const ADMIN_RIGHTS_TXT = 'Un administrateur voit les tournées et la position de tous les agents, valide les kilomètres, édite les relevés d’indemnités, invite ou désactive des comptes (y compris d’autres administrateurs) et modifie les paramètres de l’étude.';
+const ADMIN_RIGHTS = `<b>Droits d’administrateur :</b> ${ADMIN_RIGHTS_TXT.replace('Un administrateur ', '')}`;
+
 async function adminUsers() {
   const el = $('#a-users .body');
   S.profiles = await api.listProfiles();
+  const admins = S.profiles.filter((p) => p.role === 'admin' && p.active);
   el.innerHTML = `
+    <p class="small"><b>Administrateurs (${admins.length}) :</b> ${admins.map((a) => esc(a.full_name)).join(', ')}.
+      <span class="muted">Pour en ajouter un : invitez la personne avec le rôle « Administrateur », ou ouvrez « Modifier » sur un agent existant.</span></p>
     <div class="table-wrap"><table class="table">
       <thead><tr><th>Nom</th><th>Rôle</th><th>Véhicule habituel</th><th>Statut</th><th></th></tr></thead>
       <tbody>${S.profiles.map((p) => `
         <tr class="${p.active ? '' : 'inactive'}"><td>${esc(p.full_name)}<br><small class="muted">${esc(p.email)}</small></td>
-        <td>${p.role === 'admin' ? 'Admin' : 'Agent'}</td>
+        <td>${p.role === 'admin' ? '<span class="badge admin">Administrateur</span>' : 'Agent'}</td>
         <td>${esc(vehicleName(defaultVehicle(p)))}<br><small class="muted">${esc(vehiclePower(defaultVehicle(p)))}</small></td>
         <td>${!p.active ? 'Désactivé' : p.status === 'invited' ? 'Invité' : 'Actif'}</td>
         <td class="row gap wrap"><button class="btn sm" data-edit="${p.id}">Modifier</button>${p.status === 'invited' && p.active && api.mode !== 'demo' ? `<button class="btn sm ghost" data-resend="${esc(p.email)}" data-name="${esc(p.full_name)}">Renvoyer</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>
 
     <form id="invite" class="invite">
-      <h3>Inviter un agent</h3>
-      <p class="muted small">L’agent reçoit un e-mail d’invitation, choisit son mot de passe et accède directement à ses tournées. Si l’e-mail ne peut pas partir, l’application vous donne le lien à lui transmettre.</p>
+      <h3>Inviter une personne</h3>
+      <p class="muted small">La personne reçoit un e-mail d’invitation, choisit son mot de passe et accède directement à ses tournées. Si l’e-mail ne peut pas partir, l’application vous donne le lien à lui transmettre.</p>
       <div class="grid2">
         <label>Nom complet<input name="full_name" required></label>
         <label>E-mail<input type="email" name="email" required></label>
-        <label>Rôle<select name="role"><option value="agent">Agent</option><option value="admin">Administrateur</option></select></label>
+        <label>Rôle<select name="role" id="inv-role"><option value="agent">Agent</option><option value="admin">Administrateur</option></select></label>
         <label>Véhicule habituel<select name="vehicle_id"><option value="">— à choisir plus tard —</option>${(S.vehicles || []).filter((v) => v.active).map((v) => `<option value="${v.id}">${esc(vehicleName(v))} · ${esc(nameOf(v.owner_id))}</option>`).join('')}</select></label>
       </div>
+      <p class="note small" id="inv-admin-note" hidden>${ADMIN_RIGHTS}</p>
       <button class="btn primary">Envoyer l’invitation</button>
     </form>`;
+  $('#inv-role').addEventListener('change', (e) => { $('#inv-admin-note').hidden = e.target.value !== 'admin'; });
   $$('[data-edit]', el).forEach((b) => b.addEventListener('click', () => editUser(b.dataset.edit)));
   $$('[data-resend]', el).forEach((b) => b.addEventListener('click', () => guard(async () => {
     const r = await api.invite({ email: b.dataset.resend, resend: true });
@@ -1389,6 +1397,7 @@ async function adminUsers() {
   $('#invite').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
+    if (f.get('role') === 'admin' && !confirm(`Donner les droits d’administrateur à ${f.get('full_name').trim()} ?\n\n${ADMIN_RIGHTS_TXT}`)) return;
     guard(async () => {
       const r = await api.invite({ full_name: f.get('full_name').trim(), email: f.get('email').trim(), role: f.get('role') });
       if (r?.id && f.get('vehicle_id')) await api.updateProfile(r.id, { default_vehicle_id: f.get('vehicle_id') });
@@ -1440,6 +1449,7 @@ async function editUser(id) {
         </div>
       </label>
       <label class="check"><input type="checkbox" name="active" ${p.active ? 'checked' : ''} ${self ? 'disabled' : ''}> Compte actif</label>
+      ${self ? '<p class="muted small">Vous ne pouvez pas modifier votre propre rôle ni désactiver votre compte : demandez-le à un autre administrateur.</p>' : ''}
       <button class="btn primary">Enregistrer</button>
     </form>`);
   const hIn = $('#u-home', md), hSug = $('#u-home-sug', md);
@@ -1461,6 +1471,8 @@ async function editUser(id) {
     const f = new FormData(e.target);
     const patch = { full_name: f.get('full_name').trim(), default_vehicle_id: f.get('vehicle_id') || null };
     if (!self) { patch.role = f.get('role'); patch.active = !!f.get('active'); }
+    if (!self && p.role !== 'admin' && patch.role === 'admin' && !confirm(`Donner les droits d’administrateur à ${p.full_name} ?\n\n${ADMIN_RIGHTS_TXT}`)) return;
+    if (!self && p.role === 'admin' && patch.role !== 'admin' && !confirm(`Retirer les droits d’administrateur à ${p.full_name} ? La personne redevient agent.`)) return;
     if (homeChanged && hIn.value.trim() && !home) return toast('Choisissez le domicile dans la liste proposée.', 'error');
     guard(async () => {
       await api.updateProfile(id, patch);

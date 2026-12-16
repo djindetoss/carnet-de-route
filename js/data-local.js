@@ -96,6 +96,8 @@ export function createLocalBackend() {
     async listProfiles() { return clone(db.profiles).sort((a, b) => a.full_name.localeCompare(b.full_name)); },
     async updateProfile(id, patch) {
       const p = db.profiles.find((x) => x.id === id);
+      const next = { ...p, ...patch };
+      if (p.role === 'admin' && p.active && (next.role !== 'admin' || !next.active) && !db.profiles.some((x) => x.id !== id && x.role === 'admin' && x.active)) throw new Error('Il faut garder au moins un administrateur actif.');
       Object.assign(p, patch); save(); return clone(p);
     },
     async invite({ email, full_name, role, fiscal_hp, vehicle, electric }) {

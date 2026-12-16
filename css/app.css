@@ -296,3 +296,4 @@ fieldset.crew { border: 1px solid var(--line); border-radius: 10px; padding: .4r
 fieldset.crew legend { font-size: .85rem; color: var(--muted); padding: 0 .3rem; }
 .inline-num { width: 4.5rem; display: inline-block; padding: .2rem .4rem; margin: 0 .3rem; }
 .tile small { font-size: .75rem; }
+.badge.admin { background: #fdf0ea; color: var(--accent, #c2410c); }
