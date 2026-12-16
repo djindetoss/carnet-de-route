@@ -241,6 +241,7 @@ fieldset.options select { margin-top: .2rem; }
 /* ---------- onglets : libellés courts sur mobile ---------- */
 .tabs .t-short { display: none; }
 @media (max-width: 560px) { .tabs .t-long { display: none; } .tabs .t-short { display: inline; } .tabs button { font-size: .78rem; } }
+.tabs .t-tiny { display: none; }
 
 /* ---------- tableau de bord ---------- */
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .6rem; margin-top: .6rem; }
@@ -311,3 +312,29 @@ fieldset.crew legend { font-size: .85rem; color: var(--muted); padding: 0 .3rem;
 .tile b, .table td, .r { font-variant-numeric: lining-nums tabular-nums; }
 .tile b { font-family: var(--sans); font-weight: 700; }
 h1, h2, h3 { font-variant-numeric: lining-nums; }
+/* Indemnités du tableau de bord : une carte par véhicule (tient sur téléphone) */
+.ik-list { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.ik-card { border: 1px solid var(--line); border-radius: 12px; padding: .8rem .9rem; background: var(--card); display: grid; gap: .6rem; min-width: 0; }
+.ik-card header { display: grid; gap: .1rem; }
+.ik-card header b { font-size: 1rem; overflow-wrap: anywhere; }
+.ik-figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; margin: 0; }
+.ik-figs div { background: var(--soft); border-radius: 8px; padding: .45rem .5rem; min-width: 0; }
+.ik-figs dt { font-size: .72rem; color: var(--muted); }
+.ik-figs dd { margin: .1rem 0 0; font-weight: 700; font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
+.ik-figs .amount { background: var(--brand-soft); }
+.ik-figs .amount dd { color: var(--brand); }
+.ik-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; }
+.ik-actions .btn { padding: .6rem .3rem; text-align: center; }
+.ik-card p { margin: 0; }
+/* Petits téléphones : onglets compressibles, chiffres et boutons resserrés */
+.tabs { grid-auto-columns: minmax(0, 1fr); }
+.tabs button { min-width: 0; }
+.tabs button span { max-width: 100%; text-align: center; overflow-wrap: normal; }
+@media (max-width: 380px) {
+  .tabs { gap: .3rem; padding-left: .6rem; padding-right: .6rem; }
+  .tabs button { font-size: .7rem; padding: .5rem .15rem; }
+  .ik-figs { grid-template-columns: 1fr 1fr; }
+  .ik-figs .amount { grid-column: 1 / -1; }
+  .ik-actions .btn { font-size: .82rem; }
+}
+@media (max-width: 359px) { .tabs .t-short { display: none; } .tabs .t-tiny { display: inline; } }

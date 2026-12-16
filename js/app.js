@@ -266,9 +266,9 @@ function renderShell() {
   document.body.className = '';
   document.title = `${brandName()} · Tournées`;
   const tabs = [
-    ['tournee', 'Ma tournée', '<path d="M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>'],
+    ['tournee', 'Ma tournée', '<path d="M12 21s-7-6.2-7-11a7 7 0 1 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>', 'Ma tournée', 'Tournée'],
     ['planifier', 'Planifier', '<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/>'],
-    ['historique', 'Historique', '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>'],
+    ['historique', 'Historique', '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>', 'Historique', 'Histo.'],
     ['bilan', 'Tableau de bord', '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>', 'Bilan'],
     ...(isAdmin() ? [['admin', 'Administration', '<path d="M5 20V10M12 20V4M19 20v-7"/>', 'Admin']] : []),
   ];
@@ -284,7 +284,7 @@ function renderShell() {
       </div>
     </header>
     ${api.mode === 'demo' ? '<div class="demo-banner">Mode démonstration — données locales à ce navigateur. Configurez Supabase pour la mise en production.</div>' : ''}
-    <nav class="tabs">${tabs.map(([id, label, icon, short]) => `<button data-tab="${id}" title="${label}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icon}</svg><span class="t-long">${label}</span><span class="t-short">${short || label}</span></button>`).join('')}</nav>
+    <nav class="tabs">${tabs.map(([id, label, icon, short, tiny]) => `<button data-tab="${id}" title="${label}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icon}</svg><span class="t-long">${label}</span><span class="t-short">${short || label}</span><span class="t-tiny">${tiny || short || label}</span></button>`).join('')}</nav>
     <main id="view"></main>
     <footer>Adresses : Base Adresse Nationale (IGN) · Itinéraires : OSRM / © OpenStreetMap · Navigation : Google Maps, Waze, Plans</footer>`;
   $$('.tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab)));
@@ -1019,15 +1019,22 @@ async function viewDashboard(view) {
 
     ${owned.length ? `<section class="card">
       <h3>Indemnités kilométriques · ${monthLabel(f.month)}</h3>
-      <div class="table-wrap"><table class="table">
-        <thead><tr><th>Véhicule</th><th>Conducteur(s)</th><th class="r">Tournées</th><th class="r">Km retenus</th><th class="r">Indemnité</th><th></th></tr></thead>
-        <tbody>${owned.map(({ v, M }) => `<tr>
-          <td>${esc(vehicleName(v))}<br><small class="muted">${esc(vehiclePower(v))}</small></td>
-          <td>${esc(M.drivers.join(', ') || '—')}</td>
-          <td class="r">${M.inMonth.length}</td><td class="r">${num(M.km)}${M.adjust ? `<br><small class="muted">−${num(M.adjust)} domicile</small>` : ''}</td>
-          <td class="r"><b>${fmtEur(M.amount)}</b></td>
-          <td class="row gap"><button class="btn sm primary" data-vpdf="${v.id}">PDF</button><button class="btn sm" data-vxlsx="${v.id}">Excel</button><button class="btn sm" data-vprint="${v.id}">Imprimer</button></td></tr>`).join('')}
-        </tbody></table></div>
+      <div class="ik-list">${owned.map(({ v, M }) => `
+        <article class="ik-card">
+          <header><b>${esc(vehicleName(v))}</b><small class="muted">${esc(vehiclePower(v))}${M.drivers.length ? ` · conduit par ${esc(M.drivers.join(', '))}` : ''}</small></header>
+          <dl class="ik-figs">
+            <div><dt>Tournées</dt><dd>${M.inMonth.length}</dd></div>
+            <div><dt>Km retenus</dt><dd>${num(M.km)}</dd></div>
+            <div class="amount"><dt>Indemnité</dt><dd>${fmtEur(M.amount)}</dd></div>
+          </dl>
+          ${M.adjust ? `<p class="muted small">Dont −${num(M.adjust)} km au titre de la règle domicile-travail.</p>` : ''}
+          <div class="ik-actions">
+            <button class="btn primary" data-vpdf="${v.id}">PDF</button>
+            <button class="btn" data-vxlsx="${v.id}">Excel</button>
+            <button class="btn" data-vprint="${v.id}">Imprimer</button>
+          </div>
+        </article>`).join('')}
+      </div>
     </section>` : ''}
 
     <section class="card">
