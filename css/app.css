@@ -292,3 +292,7 @@ fieldset.options select { margin-top: .2rem; }
 .nav-pref summary { cursor: pointer; color: var(--muted); }
 .nav-pref[open] { display: grid; gap: .5rem; background: var(--soft); border-radius: 10px; padding: .6rem .7rem; }
 #print-sheet .ps-addr { font-size: 8pt; line-height: 1.35; }
+fieldset.crew { border: 1px solid var(--line); border-radius: 10px; padding: .4rem .7rem .6rem; margin: .6rem 0 0; display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
+fieldset.crew legend { font-size: .85rem; color: var(--muted); padding: 0 .3rem; }
+.inline-num { width: 4.5rem; display: inline-block; padding: .2rem .4rem; margin: 0 .3rem; }
+.tile small { font-size: .75rem; }

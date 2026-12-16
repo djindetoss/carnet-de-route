@@ -43,7 +43,7 @@ function page(doc, autoTable, d) {
     styles: { font: 'helvetica', fontSize: 9, textColor: NAVY, cellPadding: 1.6, lineColor: LINE, lineWidth: { bottom: 0.2 } },
     columnStyles: { 0: { textColor: MUTED, cellWidth: 26 }, 2: { textColor: MUTED, cellWidth: 30 } },
     body: [
-      ['Agent', T(d.agent.name), 'Véhicule', T(d.agent.vehicle)],
+      [T(d.agentLabel || 'Agent'), T(d.agent.name), 'Véhicule', T(d.agent.vehicle)],
       ['E-mail', T(d.agent.email), 'Puissance fiscale', T(d.agent.power)],
     ],
   });
@@ -51,14 +51,14 @@ function page(doc, autoTable, d) {
   autoTable(doc, {
     startY: doc.lastAutoTable.finalY + 5, margin: { left: M, right: M }, theme: 'plain',
     rowPageBreak: 'avoid', showFoot: 'lastPage',
-    head: [['Date', 'Trajet', 'Adresses', 'Visites', 'Km prévus', 'Km retenus']],
+    head: [(d.columns || ['Date', 'Trajet', 'Adresses', 'Visites', 'Km prévus', 'Km retenus']).map(T)],
     body: d.rows.length ? d.rows.map((r) => r.map(T)) : [[{ content: 'Aucune tournée terminée ce mois-ci.', colSpan: 6, styles: { halign: 'center', textColor: MUTED } }]],
     foot: [[{ content: T(d.totalLabel), colSpan: 3 }, T(d.totalStops), '', T(d.totalKm)]],
     styles: { font: 'helvetica', fontSize: 8.5, textColor: NAVY, cellPadding: 1.6, lineColor: LINE, lineWidth: { bottom: 0.2 }, valign: 'top' },
     headStyles: { fillColor: SOFT, fontStyle: 'bold', fontSize: 7.5 },
     footStyles: { fontStyle: 'bold', lineColor: NAVY, lineWidth: { top: 0.5 } },
     columnStyles: {
-      0: { cellWidth: 20 }, 1: { cellWidth: 24 }, 2: { fontSize: 7.5, cellWidth: 'auto' },
+      0: { cellWidth: 20 }, 1: { cellWidth: 32, fontSize: 7.5 }, 2: { fontSize: 7.5, cellWidth: 'auto' },
       3: { halign: 'right', cellWidth: 15 }, 4: { halign: 'right', cellWidth: 18 }, 5: { halign: 'right', fontStyle: 'bold', cellWidth: 20 },
     },
     didParseCell: (c) => { if (c.column.index >= 3 && c.section !== 'body') c.cell.styles.halign = 'right'; },
@@ -83,7 +83,7 @@ function page(doc, autoTable, d) {
   if (y + 40 > H - M) { doc.addPage(); y = M; }
   y += 6;
   const bw = (W - 2 * M - 10) / 2;
-  [['L\'agent', 'Date et signature'], ['Pour l\'étude', 'Date, signature et cachet']].forEach(([t, s], i) => {
+  [[d.signLabel || 'L\'agent', 'Date et signature'], ['Pour l\'étude', 'Date, signature et cachet']].forEach(([t, s], i) => {
     const x = M + i * (bw + 10);
     doc.setDrawColor(...LINE); doc.setLineWidth(0.3); doc.roundedRect(x, y, bw, 30, 1.5, 1.5);
     doc.setTextColor(...NAVY); doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.text(T(t), x + 3, y + 5);

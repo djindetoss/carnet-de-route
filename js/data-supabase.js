@@ -1,7 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4';
 
 const TOUR_LIST_COLS =
-  'id,agent_id,created_by,tour_date,status,options,planned_km,planned_min,tracked_km,validated_km,validation_note,started_at,ended_at,last_position,stops_count,stops_done,created_at';
+  'id,agent_id,created_by,vehicle_id,crew,tour_date,status,options,planned_km,planned_min,tracked_km,validated_km,validation_note,started_at,ended_at,last_position,stops_count,stops_done,created_at';
 
 export function createSupabaseBackend(cfg) {
   const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
@@ -38,6 +38,14 @@ export function createSupabaseBackend(cfg) {
         throw new Error(msg);
       }
       return data;
+    },
+
+    // ----- Véhicules -----
+    async listVehicles() { return ok(await sb.from('vehicles').select('*').order('label')); },
+    async saveVehicle(v) {
+      const row = { label: v.label, plate: v.plate || '', owner_id: v.owner_id, fiscal_hp: v.fiscal_hp, energy: v.energy, consumption: v.consumption ?? null, active: v.active !== false };
+      if (v.id) return ok(await sb.from('vehicles').update(row).eq('id', v.id).select().single());
+      return ok(await sb.from('vehicles').insert(row).select().single());
     },
 
     // ----- Domicile (privé : l'agent et les admins) -----

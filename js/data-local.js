@@ -1,7 +1,7 @@
 // Backend de démonstration : tout est stocké dans le localStorage du navigateur.
 import { DEFAULT_BAREME } from './bareme.js';
 
-const KEY = 'carnet-demo-v4';
+const KEY = 'carnet-demo-v5';
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
 const iso = (d) => d.toLocaleDateString('sv-SE');
 
@@ -9,6 +9,12 @@ function seed() {
   const admin = { id: uid(), email: 'r.adjagba@etude.demo', full_name: 'Rokia Adjagba', role: 'admin', vehicle: 'Peugeot 3008', fiscal_hp: 6, electric: false, active: true, status: 'active' };
   const a1 = { id: uid(), email: 'karim.agent@etude.demo', full_name: 'Karim Benali', role: 'agent', vehicle: 'Renault Clio', fiscal_hp: 4, electric: false, active: true, status: 'active' };
   const a2 = { id: uid(), email: 'julie.agent@etude.demo', full_name: 'Julie Lefebvre', role: 'agent', vehicle: 'Peugeot e-208', fiscal_hp: 3, electric: true, active: true, status: 'active' };
+
+  // Parc : la Suzuki et la Mini appartiennent à Maître ADJAGBA (IK pour elle), la e-208 à Julie.
+  const vSuzuki = { id: uid(), label: 'Suzuki Swift', plate: '', owner_id: admin.id, fiscal_hp: 4, energy: 'essence', electric: false, consumption: 5.5, active: true };
+  const vMini = { id: uid(), label: 'Mini Countryman (LOA)', plate: '', owner_id: admin.id, fiscal_hp: 6, energy: 'essence', electric: false, consumption: 6.5, active: true };
+  const vJulie = { id: uid(), label: 'Peugeot e-208', plate: '', owner_id: a2.id, fiscal_hp: 3, energy: 'electrique', electric: true, consumption: 15, active: true };
+  admin.default_vehicle_id = vMini.id; a1.default_vehicle_id = vSuzuki.id; a2.default_vehicle_id = vJulie.id;
 
   // Quelques tournées terminées sur les deux derniers mois, pour le rapport.
   const tours = [];
@@ -34,7 +40,8 @@ function seed() {
         });
       }
       tours.push({
-        id: tid, agent_id: agent.id, created_by: admin.id, tour_date: iso(d), status: 'done',
+        id: tid, agent_id: agent.id, vehicle_id: agent.default_vehicle_id,
+        crew: agent === a1 && back % 4 === 0 ? [a2.id] : [], created_by: admin.id, tour_date: iso(d), status: 'done',
         options: { demo: true, cities: cities.slice(back % 4, back % 4 + 3) },
         planned_km: Math.round(km * 0.92 * 10) / 10, planned_min: Math.round(km * 2.1),
         tracked_km: km, validated_km: back > 12 ? km : null, validation_note: '',
@@ -46,6 +53,7 @@ function seed() {
   }
   return {
     profiles: [admin, a1, a2],
+    vehicles: [vSuzuki, vMini, vJulie],
     settings: {
       id: 1,
       office_name: 'Maître Rokia ADJAGBA',
@@ -53,6 +61,7 @@ function seed() {
       office_label: '867 Avenue de la République 59700 Marcq-en-Barœul',
       office_lat: 50.659625, office_lon: 3.092263,
       bareme: DEFAULT_BAREME,
+      ik_rules: { home_work: 'pro', cap_km: 40 },
     },
     tours,
     stops,
@@ -94,6 +103,16 @@ export function createLocalBackend() {
       const p = { id: uid(), email, full_name, role: role === 'admin' ? 'admin' : 'agent', fiscal_hp: Number(fiscal_hp) || 5, vehicle: vehicle || '', electric: !!electric, active: true, status: 'invited' };
       db.profiles.push(p); save();
       return { ok: true, id: p.id, demo: true };
+    },
+
+    // ----- Véhicules -----
+    async listVehicles() { return clone(db.vehicles ||= []).sort((a, b) => a.label.localeCompare(b.label)); },
+    async saveVehicle(v) {
+      db.vehicles ||= [];
+      const row = { ...v, electric: v.energy === 'electrique', active: v.active !== false };
+      if (v.id) Object.assign(db.vehicles.find((x) => x.id === v.id), row);
+      else { row.id = uid(); db.vehicles.push(row); }
+      save(); return clone(db.vehicles.find((x) => x.id === (v.id || row.id)));
     },
 
     // ----- Domicile -----

@@ -127,10 +127,40 @@ const profile = (id) => S.profiles.find((p) => p.id === id);
 const nameOf = (id) => profile(id)?.full_name || '—';
 const isAdmin = () => S.me?.role === 'admin';
 
+// ---------- Véhicules et indemnités kilométriques ----------
+// Les IK sont dues au propriétaire du véhicule utilisé (pas forcément au conducteur).
+const ENERGY = { essence: 'Essence', diesel: 'Diesel', hybride: 'Hybride', electrique: 'Électrique' };
+const vehicleById = (id) => (S.vehicles || []).find((v) => v.id === id) || (String(id).startsWith('p:') ? legacyVehicle(profile(String(id).slice(2))) : null);
+// Repli pour les données antérieures au parc : le véhicule décrit dans le profil de l'agent.
+const legacyVehicle = (p) => p && { id: 'p:' + p.id, label: p.vehicle || 'Véhicule personnel', plate: '', owner_id: p.id, fiscal_hp: p.fiscal_hp, electric: p.electric, energy: p.electric ? 'electrique' : 'essence', legacy: true };
+const defaultVehicle = (p) => (p ? vehicleById(p.default_vehicle_id) || legacyVehicle(p) : null);
+const vehicleOf = (t) => vehicleById(t.vehicle_id) || defaultVehicle(profile(t.agent_id));
+const vehicleName = (v) => (v ? `${v.label}${v.plate ? ` (${v.plate})` : ''}` : '—');
+const vehiclePower = (v) => (v ? `${v.fiscal_hp} CV${v.electric ? ' · électrique' : ''}` : '');
+const crewNames = (t) => (t.crew || []).map(nameOf).join(', ');
+const ikRules = () => ({ home_work: 'pro', cap_km: 40, ...(S.settings?.ik_rules || {}) });
+const HOME_RULES = {
+  pro: 'tous les kilomètres comptent',
+  cap: 'trajets depuis/vers le domicile plafonnés',
+  exclude: 'trajets depuis/vers le domicile exclus',
+};
+// Ajustement « domicile-travail » d'une tournée, selon la règle de l'étude (Paramètres).
+function homeAdjust(t) {
+  const rule = ikRules();
+  const legs = t.options?.home_legs || [];
+  if (rule.home_work === 'pro' || !legs.length) return 0;
+  const adj = legs.reduce((sum, km) => sum + (rule.home_work === 'exclude' ? +km : Math.max(0, +km - (+rule.cap_km || 40))), 0);
+  return Math.min(adj, kmRetained(t));
+}
+const kmIk = (t) => Math.max(0, kmRetained(t) - homeAdjust(t));
+const ruleText = () => { const rule = ikRules(); return rule.home_work === 'cap' ? `trajets depuis/vers le domicile plafonnés à ${rule.cap_km} km` : HOME_RULES[rule.home_work]; };
+
 function newPlanner() {
   return {
     date: todayISO(),
     agentId: S.me.id,
+    vehicleId: defaultVehicle(S.me)?.id || null,
+    crew: [],
     visits: [],
     // Départ : office | home | first | free — Arrivée : free | return | office | home | last
     startMode: localStorage.getItem('plan-start') || (office() ? 'office' : 'free'),
@@ -154,6 +184,7 @@ async function boot() {
   }
   S.settings = await api.getSettings();
   S.profiles = await api.listProfiles();
+  S.vehicles = await api.listVehicles().catch(() => []);
   S.planner = newPlanner();
   renderShell();
   // Reprise d'une tournée en cours (rechargement de page).
@@ -303,6 +334,7 @@ function tourRow(t, { start = false, agent = false } = {}) {
       <div class="tour-main" data-open="${t.id}">
         <div class="tour-date">${fmtDate(t.tour_date)}${agent ? ` · <b>${esc(nameOf(t.agent_id))}</b>` : ''}</div>
         <div class="tour-meta">${t.stops_done ?? 0}/${t.stops_count ?? 0} adresses · prévu ${fmtKm(t.planned_km)}${t.status === 'done' ? ` · retenu <b>${fmtKm(kmRetained(t))}</b> <small>(${kmSource(t)})</small>` : ''}</div>
+        <div class="tour-meta small muted">🚗 ${esc(vehicleName(vehicleOf(t)))}${t.crew?.length ? ` · avec ${esc(crewNames(t))}` : ''}</div>
       </div>
       <span class="badge ${t.status}${late ? ' late' : ''}">${late ? 'En retard' : TOUR_STATUS[t.status]}</span>
       ${canStart ? `<button class="btn primary sm" data-start="${t.id}">Démarrer</button>` : ''}
@@ -569,18 +601,31 @@ async function viewPlanner(view) {
   const sel = (v, cur) => (v === cur ? 'selected' : '');
   const agents = S.profiles.filter((p) => p.active);
   const canPickAgent = isAdmin();
+  const vehChoices = (S.vehicles || []).filter((v) => v.active || v.id === P.vehicleId);
+  const dv = defaultVehicle(profile(P.agentId));
+  if (dv?.legacy && !vehChoices.some((v) => v.id === dv.id)) vehChoices.push(dv);
+  if (!vehChoices.some((v) => v.id === P.vehicleId)) P.vehicleId = dv?.id || vehChoices[0]?.id || null;
+  P.crew = P.crew.filter((id) => id !== P.agentId);
   view.innerHTML = `
     <section class="card">
       <h2>Adresses à visiter</h2>
       <div class="grid2">
         <label>Date de la tournée<input type="date" id="p-date" value="${P.date}"></label>
-        <label>Tournée réalisée par
+        <label>Conducteur (tournée réalisée par)
           <select id="p-agent" ${canPickAgent ? '' : 'disabled'}>
             ${agents.map((a) => `<option value="${a.id}" ${a.id === P.agentId ? 'selected' : ''}>${esc(a.full_name)}</option>`).join('')}
           </select>
         </label>
+        <label>Véhicule
+          <select id="p-veh">
+            ${vehChoices.map((v) => `<option value="${v.id}" ${v.id === P.vehicleId ? 'selected' : ''}>${esc(vehicleName(v))} · ${esc(nameOf(v.owner_id))}</option>`).join('')}
+          </select>
+        </label>
       </div>
       <div class="vehicle muted small" id="p-vehicle"></div>
+      ${agents.length > 1 ? `<fieldset class="crew"><legend>Accompagné de</legend>
+        ${agents.filter((a) => a.id !== P.agentId).map((a) => `<label class="check"><input type="checkbox" data-crew="${a.id}" ${P.crew.includes(a.id) ? 'checked' : ''}> ${esc(a.full_name)}</label>`).join('')}
+      </fieldset>` : ''}
 
       <label class="mt">Ajouter une adresse</label>
       <div class="search">
@@ -653,14 +698,16 @@ async function viewPlanner(view) {
   $('#p-hint').textContent = homeMissing ? 'Renseignez le domicile pour calculer l’itinéraire.'
     : total < 2 || !P.visits.length ? 'Ajoutez au moins une adresse à visiter.' : `${P.visits.length} adresse(s) à visiter.`;
   const showVehicle = () => {
-    const a = profile(P.agentId);
-    $('#p-vehicle').textContent = a ? `Véhicule : ${a.vehicle || 'à renseigner'} · ${a.fiscal_hp || '?'} CV${a.electric ? ' · électrique' : ''}` : '';
+    const v = vehicleById(P.vehicleId);
+    $('#p-vehicle').textContent = v ? `${vehiclePower(v)} · indemnités kilométriques versées à ${nameOf(v.owner_id)}` : 'Aucun véhicule : ajoutez-en un dans Administration → Véhicules.';
   };
   showVehicle();
 
   const invalidate = () => { P.result = null; };
   $('#p-date').addEventListener('change', (e) => { P.date = e.target.value; });
-  $('#p-agent').addEventListener('change', (e) => { P.agentId = e.target.value; invalidate(); go('planifier'); });
+  $('#p-agent').addEventListener('change', (e) => { P.agentId = e.target.value; P.vehicleId = defaultVehicle(profile(P.agentId))?.id || null; invalidate(); go('planifier'); });
+  $('#p-veh')?.addEventListener('change', (e) => { P.vehicleId = e.target.value; showVehicle(); });
+  $$('[data-crew]', view).forEach((c) => c.addEventListener('change', () => { P.crew = $$('[data-crew]', view).filter((x) => x.checked).map((x) => x.dataset.crew); }));
 
   // Autocomplétion
   const input = $('#p-search'), sug = $('#p-suggest');
@@ -785,12 +832,20 @@ function gmapsMulti(R) {
 async function saveTour(startNow) {
   const P = S.planner, R = P.result;
   if (S.activeTour && startNow) throw new Error('Une tournée est déjà en cours.');
+  // Kilomètres des trajets depuis / vers le domicile (pour la règle domicile-travail des IK).
+  const legs = R.legs || [];
+  const homeLegs = [];
+  if (R.start?.kind === 'home' && legs.length) homeLegs.push(+legs[0].km.toFixed(2));
+  if ((R.end?.kind === 'home' || (R.roundtrip && R.start?.kind === 'home')) && legs.length > (R.start?.kind === 'home' ? 1 : 0)) homeLegs.push(+legs[legs.length - 1].km.toFixed(2));
+  const veh = vehicleById(P.vehicleId);
   const t = await api.createTour({
     agent_id: P.agentId,
     created_by: S.me.id,
+    vehicle_id: veh && !veh.legacy ? veh.id : null,
+    crew: P.crew,
     tour_date: P.date,
     status: 'planned',
-    options: { start: R.start, end: R.end, roundtrip: R.roundtrip, startMode: P.startMode, endMode: P.endMode },
+    options: { start: R.start, end: R.end, roundtrip: R.roundtrip, startMode: P.startMode, endMode: P.endMode, home_legs: homeLegs },
     planned_km: +R.km.toFixed(2),
     planned_min: Math.round(R.min),
     route_geojson: R.geojson,
@@ -834,7 +889,8 @@ async function openTourDetail(id) {
   const own = t.agent_id === S.me.id;
   const md = modal(`
     <h2>Tournée du ${fmtDate(t.tour_date)}</h2>
-    <p class="muted">${esc(nameOf(t.agent_id))} · <span class="badge ${t.status}">${TOUR_STATUS[t.status]}</span>${t.started_at ? ` · ${fmtTime(t.started_at)} → ${fmtTime(t.ended_at)}` : ''}</p>
+    <p class="muted">${esc(nameOf(t.agent_id))}${t.crew?.length ? ` · avec ${esc(crewNames(t))}` : ''} · <span class="badge ${t.status}">${TOUR_STATUS[t.status]}</span>${t.started_at ? ` · ${fmtTime(t.started_at)} → ${fmtTime(t.ended_at)}` : ''}</p>
+    <p class="muted small">🚗 ${esc(vehicleName(vehicleOf(t)))} · ${esc(vehiclePower(vehicleOf(t)))} · IK pour ${esc(nameOf(vehicleOf(t)?.owner_id))}${homeAdjust(t) > 0 ? ` · ajustement domicile-travail −${num(homeAdjust(t))} km` : ''}</p>
     <div class="kpis wide">
       <div><b>${fmtKm(t.planned_km)}</b><span>prévu</span></div>
       <div><b>${fmtKm(t.tracked_km)}</b><span>GPS</span></div>
@@ -881,18 +937,32 @@ async function openTourDetail(id) {
 }
 
 // ================================================================ TABLEAU DE BORD
-// Calcule, pour un agent et un mois, les tournées terminées, le cumul annuel et l'indemnité.
-function agentMonth(tours, p, ym) {
-  const done = tours.filter((t) => t.status === 'done' && t.tour_date.slice(0, 4) === ym.slice(0, 4));
+// Indemnités d'UN véhicule pour un mois : tournées terminées, cumul annuel du véhicule, montant (au propriétaire).
+function ikMonth(tours, v, ym) {
+  const done = tours.filter((t) => t.status === 'done' && t.tour_date.slice(0, 4) === ym.slice(0, 4) && vehicleOf(t)?.id === v.id);
   const inMonth = done.filter((t) => t.tour_date.startsWith(ym)).sort((a, b) => a.tour_date.localeCompare(b.tour_date));
-  const before = done.filter((t) => t.tour_date < ym + '-01').reduce((s, t) => s + kmRetained(t), 0);
-  const km = inMonth.reduce((s, t) => s + kmRetained(t), 0);
+  const before = done.filter((t) => t.tour_date < ym + '-01').reduce((sum, t) => sum + kmIk(t), 0);
+  const km = inMonth.reduce((sum, t) => sum + kmIk(t), 0);
   return {
     inMonth, before, km,
-    stops: inMonth.reduce((s, t) => s + (t.stops_done || 0), 0),
+    adjust: inMonth.reduce((sum, t) => sum + homeAdjust(t), 0),
+    stops: inMonth.reduce((sum, t) => sum + (t.stops_done || 0), 0),
+    drivers: [...new Set(inMonth.map((t) => nameOf(t.agent_id)))],
     unvalidated: inMonth.filter((t) => t.validated_km == null).length,
-    amount: monthAmount(before, km, p.fiscal_hp, bareme(), p.electric),
+    amount: monthAmount(before, km, v.fiscal_hp, bareme(), v.electric),
   };
+}
+// Véhicules dont `ownerId` est propriétaire (parc + véhicules « profil » apparaissant dans les tournées).
+function ownedVehicles(tours, ownerId) {
+  const list = (S.vehicles || []).filter((v) => v.owner_id === ownerId);
+  for (const t of tours) { const v = vehicleOf(t); if (v && v.owner_id === ownerId && !list.some((x) => x.id === v.id)) list.push(v); }
+  return list;
+}
+// Véhicules utilisés sur une liste de tournées.
+function usedVehicles(tours) {
+  const map = new Map();
+  for (const t of tours) { const v = vehicleOf(t); if (v) map.set(v.id, v); }
+  return [...map.values()];
 }
 
 async function viewDashboard(view) {
@@ -900,59 +970,78 @@ async function viewDashboard(view) {
   if (!isAdmin()) f.agent = S.me.id;
   const p = profile(f.agent) || S.me;
   const year = f.month.slice(0, 4);
-  const tours = await api.listTours({ agentId: p.id, from: `${year}-01-01`, to: `${year}-12-31` });
-  const M = agentMonth(tours, p, f.month);
+  const all = await api.listTours({ from: `${year}-01-01`, to: `${year}-12-31` });
+  const tours = all.filter((t) => t.agent_id === p.id);                 // tournées conduites
   const done = tours.filter((t) => t.status === 'done');
-  const kmYear = done.reduce((s, t) => s + kmRetained(t), 0);
-  const B = bareme();
-  const amountYear = monthAmount(0, kmYear, p.fiscal_hp, B, p.electric);
+  const inMonth = done.filter((t) => t.tour_date.startsWith(f.month)).sort((a, b) => a.tour_date.localeCompare(b.tour_date));
+  const kmMonth = inMonth.reduce((sum, t) => sum + kmRetained(t), 0);
+  const crewMonth = all.filter((t) => t.status === 'done' && t.tour_date.startsWith(f.month) && (t.crew || []).includes(p.id)).length;
+  // Indemnités : véhicules appartenant à la personne
+  const owned = ownedVehicles(all, p.id).map((v) => ({ v, M: ikMonth(all, v, f.month) }));
+  const ikTotal = owned.reduce((sum, o) => sum + o.M.amount, 0);
+  const ikUnvalidated = owned.reduce((sum, o) => sum + o.M.unvalidated, 0);
+  const kmYear = done.reduce((sum, t) => sum + kmRetained(t), 0);
   const months = Array.from({ length: 12 }, (_, i) => {
     const ym = `${year}-${String(i + 1).padStart(2, '0')}`;
     const ts = done.filter((t) => t.tour_date.startsWith(ym));
-    return { ym, label: new Date(ym + '-15').toLocaleDateString('fr-FR', { month: view.clientWidth < 520 ? 'narrow' : 'short' }).replace('.', ''), km: ts.reduce((s, t) => s + kmRetained(t), 0), n: ts.length };
+    return { ym, label: new Date(ym + '-15').toLocaleDateString('fr-FR', { month: view.clientWidth < 520 ? 'narrow' : 'short' }).replace('.', ''), km: ts.reduce((sum, t) => sum + kmRetained(t), 0), n: ts.length };
   });
   const upcoming = tours.filter((t) => t.status !== 'done' && t.tour_date >= todayISO()).sort((a, b) => a.tour_date.localeCompare(b.tour_date)).slice(0, 5);
   const late = tours.filter((t) => t.status === 'planned' && t.tour_date < todayISO()).length;
+  const usedOthers = [...new Set(inMonth.map((t) => vehicleOf(t)).filter((v) => v && v.owner_id !== p.id).map((v) => `${vehicleName(v)} (${nameOf(v.owner_id)})`))];
 
   view.innerHTML = `
     <section class="card">
       <div class="row between">
-        <div><h2>Tableau de bord</h2><p class="muted">${esc(p.full_name)} · ${esc(p.vehicle || 'véhicule à renseigner')} · ${p.fiscal_hp} CV${p.electric ? ' · électrique' : ''}</p></div>
-        <div class="row gap wrap"><button class="btn primary" id="d-pdf">Relevé PDF · ${monthLabel(f.month)}</button><button class="btn" id="d-print">Imprimer</button></div>
+        <div><h2>Tableau de bord</h2><p class="muted">${esc(p.full_name)} · véhicule habituel : ${esc(vehicleName(defaultVehicle(p)))}</p></div>
       </div>
       <div class="grid2">
-        ${isAdmin() ? `<label>Agent<select id="d-agent">${S.profiles.filter((x) => x.active || x.id === p.id).map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.full_name)}</option>`).join('')}</select></label>` : ''}
+        ${isAdmin() ? `<label>Personne<select id="d-agent">${S.profiles.filter((x) => x.active || x.id === p.id).map((x) => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.full_name)}</option>`).join('')}</select></label>` : ''}
         <label>Mois<input type="month" id="d-month" value="${f.month}" max="${monthISO()}"></label>
       </div>
       <h3 class="mt">${monthLabel(f.month)}</h3>
       <div class="tiles">
-        <div class="tile"><span>Tournées terminées</span><b>${M.inMonth.length}</b></div>
-        <div class="tile"><span>Adresses traitées</span><b>${M.stops}</b></div>
-        <div class="tile"><span>Kilomètres retenus</span><b>${num(M.km)}</b></div>
-        <div class="tile accent"><span>Indemnité ${M.unvalidated ? 'estimée' : ''}</span><b>${fmtEur(M.amount)}</b></div>
+        <div class="tile"><span>Tournées conduites</span><b>${inMonth.length}</b>${crewMonth ? `<small class="muted">+ ${crewMonth} en accompagnant</small>` : ''}</div>
+        <div class="tile"><span>Adresses traitées</span><b>${inMonth.reduce((sum, t) => sum + (t.stops_done || 0), 0)}</b></div>
+        <div class="tile"><span>Kilomètres parcourus</span><b>${num(kmMonth)}</b></div>
+        <div class="tile accent"><span>Indemnités ${ikUnvalidated ? 'estimées' : ''}</span><b>${owned.length ? fmtEur(ikTotal) : '—'}</b>${owned.length ? '' : '<small class="muted">aucun véhicule à son nom</small>'}</div>
       </div>
-      ${M.unvalidated ? `<p class="note warn-txt">${M.unvalidated} tournée(s) du mois pas encore validée(s) par l’étude : le montant est provisoire.</p>` : ''}
+      ${usedOthers.length ? `<p class="note muted">Véhicule(s) d’un tiers utilisé(s) ce mois-ci : ${esc(usedOthers.join(', '))}. Les indemnités correspondantes sont versées à leur propriétaire.</p>` : ''}
+      ${ikUnvalidated ? `<p class="note warn-txt">${ikUnvalidated} tournée(s) pas encore validée(s) par l’étude : le montant est provisoire.</p>` : ''}
       ${late ? `<p class="note warn-txt">${late} tournée(s) planifiée(s) dans le passé n’ont pas été réalisées.</p>` : ''}
     </section>
 
+    ${owned.length ? `<section class="card">
+      <h3>Indemnités kilométriques · ${monthLabel(f.month)}</h3>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Véhicule</th><th>Conducteur(s)</th><th class="r">Tournées</th><th class="r">Km retenus</th><th class="r">Indemnité</th><th></th></tr></thead>
+        <tbody>${owned.map(({ v, M }) => `<tr>
+          <td>${esc(vehicleName(v))}<br><small class="muted">${esc(vehiclePower(v))}</small></td>
+          <td>${esc(M.drivers.join(', ') || '—')}</td>
+          <td class="r">${M.inMonth.length}</td><td class="r">${num(M.km)}${M.adjust ? `<br><small class="muted">−${num(M.adjust)} domicile</small>` : ''}</td>
+          <td class="r"><b>${fmtEur(M.amount)}</b></td>
+          <td class="row gap"><button class="btn sm primary" data-vpdf="${v.id}">PDF</button><button class="btn sm" data-vprint="${v.id}">Imprimer</button></td></tr>`).join('')}
+        </tbody></table></div>
+    </section>` : ''}
+
     <section class="card">
-      <div class="row between"><h3>Kilomètres par mois · ${year}</h3><span class="muted small">Cumul : <b>${num(kmYear)} km</b> · ${fmtEur(amountYear)}</span></div>
+      <div class="row between"><h3>Kilomètres parcourus par mois · ${year}</h3><span class="muted small">Cumul : <b>${num(kmYear)} km</b></span></div>
       ${barChart(months, f.month, Math.min(view.clientWidth, 1100) - 44)}
       <details class="chart-table"><summary>Voir les données</summary>
-        <table class="table"><thead><tr><th>Mois</th><th class="r">Tournées</th><th class="r">Km retenus</th></tr></thead>
+        <table class="table"><thead><tr><th>Mois</th><th class="r">Tournées</th><th class="r">Km</th></tr></thead>
         <tbody>${months.map((m) => `<tr><td>${monthLabel(m.ym)}</td><td class="r">${m.n}</td><td class="r">${num(m.km)}</td></tr>`).join('')}</tbody></table>
       </details>
     </section>
 
     <section class="card">
       <h3>Tournées du mois</h3>
-      <div class="tour-list">${M.inMonth.map((t) => tourRow(t)).join('') || '<p class="muted empty-sm">Aucune tournée terminée ce mois-ci.</p>'}</div>
+      <div class="tour-list">${inMonth.map((t) => tourRow(t)).join('') || '<p class="muted empty-sm">Aucune tournée terminée ce mois-ci.</p>'}</div>
       ${upcoming.length ? `<h3 class="mt">À venir</h3><div class="tour-list">${upcoming.map((t) => tourRow(t, { start: true })).join('')}</div>` : ''}
     </section>`;
   $('#d-agent')?.addEventListener('change', (e) => { f.agent = e.target.value; go('bilan'); });
   $('#d-month').addEventListener('change', (e) => { f.month = e.target.value || monthISO(); go('bilan'); });
-  $('#d-print').addEventListener('click', (e) => guard(() => printStatement(p.id, f.month), e.target));
-  $('#d-pdf').addEventListener('click', (e) => guard(() => pdfStatement(p.id, f.month), e.target));
+  $$('[data-vpdf]', view).forEach((b) => b.addEventListener('click', () => guard(() => pdfStatement(b.dataset.vpdf, f.month), b)));
+  $$('[data-vprint]', view).forEach((b) => b.addEventListener('click', () => guard(() => printStatement(b.dataset.vprint, f.month), b)));
   bindTourRows(view);
   bindChart(view);
 }
@@ -1003,70 +1092,73 @@ function bindChart(root) {
   });
 }
 
-// Données du relevé mensuel, mises en forme pour le PDF.
-async function statementData(agentId, ym) {
-  const p = profile(agentId) || S.me;
+// Données du relevé mensuel d'UN véhicule (IK au propriétaire), mises en forme pour le PDF et l'impression.
+async function statementData(vehId, ym) {
+  const v = vehicleById(vehId);
+  if (!v) throw new Error('Véhicule introuvable');
+  const owner = profile(v.owner_id) || { full_name: '—', email: '' };
   const year = ym.slice(0, 4);
-  const tours = await api.listTours({ agentId, from: `${year}-01-01`, to: monthEnd(ym), status: 'done' });
-  const M = agentMonth(tours, p, ym);
+  const tours = await api.listTours({ from: `${year}-01-01`, to: monthEnd(ym), status: 'done' });
+  const M = ikMonth(tours, v, ym);
   const B = bareme();
-  const row = rowFor(p.fiscal_hp, B);
+  const row = rowFor(v.fiscal_hp, B);
   const stops = M.inMonth.length ? await api.listStops(M.inMonth.map((t) => t.id)) : [];
   const STOP_NOTE = { absent: ' (absent)', postponed: ' (reportée)', pending: ' (non traitée)' };
   const addresses = (t) => stops.filter((x) => x.tour_id === t.id).sort((a, b) => a.position - b.position)
     .map((x, i) => `${i + 1}. ${x.label}${STOP_NOTE[x.status] || ''}`).join('\n') || '-';
   const trajet = (t) => `${placeName(t.options?.start) || 'Libre'}${t.options?.end ? ` > ${placeName(t.options.end)}` : t.options?.roundtrip ? ' > retour' : ''}`;
+  const who = (t) => `${nameOf(t.agent_id)}${t.crew?.length ? `\n+ ${crewNames(t)}` : ''}\n${trajet(t)}`;
+  const slug = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '');
   return {
+    v, owner, M, year, row,
     office: { initials: brandInitials(), name: brandName(), sub: brandSub(), address: office()?.label || '' },
     month: monthLabel(ym),
-    agent: { name: p.full_name, email: p.email || '', vehicle: p.vehicle || '-', power: `${p.fiscal_hp} CV${p.electric ? ' - 100 % électrique' : ''}` },
+    agentLabel: 'Bénéficiaire', signLabel: 'Le bénéficiaire',
+    agent: { name: owner.full_name, email: owner.email || '', vehicle: vehicleName(v), power: `${v.fiscal_hp} CV${v.electric ? ' - 100 % électrique' : ''}` },
+    columns: ['Date', 'Conducteur · trajet', 'Adresses', 'Visites', 'Km prévus', 'Km retenus'],
     rows: M.inMonth.map((t) => [
-      new Date(t.tour_date + 'T12:00').toLocaleDateString('fr-FR'), trajet(t), addresses(t), `${t.stops_done ?? 0}/${t.stops_count ?? 0}`,
-      t.planned_km != null ? num(t.planned_km) : '-', num(kmRetained(t)),
+      new Date(t.tour_date + 'T12:00').toLocaleDateString('fr-FR'), who(t), addresses(t), `${t.stops_done ?? 0}/${t.stops_count ?? 0}`,
+      t.planned_km != null ? num(t.planned_km) : '-', num(kmIk(t)),
     ]),
     totalLabel: `Total du mois · ${M.inMonth.length} tournée(s)`, totalStops: String(M.stops), totalKm: `${num(M.km)} km`,
     calc: [
-      [`Kilomètres cumulés en ${year} avant ce mois`, `${num(M.before)} km`],
+      [`Kilomètres cumulés en ${year} avec ce véhicule avant ce mois`, `${num(M.before)} km`],
       ['Kilomètres du mois', `${num(M.km)} km`],
-      [`Barème : ${B.label} ${B.year}, ${row.cv} CV${row.cv === 7 ? ' et +' : ''}${p.electric ? `, +${Math.round((B.electric_bonus || 0) * 100)} % électrique` : ''}`,
+      ...(M.adjust > 0 ? [[`Dont règle domicile-travail (${ruleText()})`, `-${num(M.adjust)} km déjà déduits`]] : []),
+      [`Barème : ${B.label} ${B.year}, ${row.cv} CV${row.cv === 7 ? ' et +' : ''}${v.electric ? `, +${Math.round((B.electric_bonus || 0) * 100)} % électrique` : ''}`,
         `jusqu'à 5 000 km : d x ${row.a1} · 5 001 à 20 000 km : d x ${row.a2} + ${row.b2} · au-delà : d x ${row.a3}`],
     ],
     amountLabel: `Indemnité du mois${M.unvalidated ? ' (provisoire)' : ''}`, amount: fmtEur(M.amount),
     notes: [
       ...(M.unvalidated ? [`${M.unvalidated} tournée(s) en attente de validation par l'étude : montant provisoire.`] : []),
-      "Indemnité du mois = barème(cumul annuel en fin de mois) - barème(cumul annuel en début de mois).",
+      'Indemnité du mois = barème(cumul annuel du véhicule en fin de mois) - barème(cumul annuel en début de mois). Indemnités dues au propriétaire du véhicule.',
     ],
     generated: `Document généré le ${new Date().toLocaleDateString('fr-FR')} à ${fmtTime(new Date())}.`,
-    fileName: `Releve-km-${p.full_name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '-')}-${ym}.pdf`,
+    fileName: `Releve-IK-${slug(owner.full_name)}-${slug(v.label)}-${ym}.pdf`,
   };
 }
-async function pdfStatement(agentId, ym) {
-  const d = await statementData(agentId, ym);
+async function pdfStatement(vehId, ym) {
+  const d = await statementData(vehId, ym);
   const { downloadStatements } = await import('./pdf.js');
   await downloadStatements([d], d.fileName);
   toast('Relevé PDF téléchargé', 'ok');
 }
 async function pdfAllStatements(ym) {
+  const tours = await api.listTours({ from: ym + '-01', to: monthEnd(ym), status: 'done' });
   const list = [];
-  for (const p of S.profiles.filter((x) => x.active)) {
-    const d = await statementData(p.id, ym);
+  for (const v of usedVehicles(tours)) {
+    const d = await statementData(v.id, ym);
     if (d.rows.length) list.push(d);
   }
   if (!list.length) return toast('Aucune tournée terminée ce mois-ci.', 'error');
   const { downloadStatements } = await import('./pdf.js');
-  await downloadStatements(list, `Releves-km-${ym}.pdf`);
+  await downloadStatements(list, `Releves-IK-${ym}.pdf`);
   toast(`${list.length} relevé(s) dans un seul PDF`, 'ok');
 }
 
-// Relevé mensuel imprimable (agent ou admin) : détail des tournées, calcul de l'indemnité, signatures.
-async function printStatement(agentId, ym) {
-  const p = profile(agentId) || S.me;
-  const year = ym.slice(0, 4);
-  const tours = await api.listTours({ agentId, from: `${year}-01-01`, to: monthEnd(ym), status: 'done' });
-  const M = agentMonth(tours, p, ym);
-  const B = bareme();
-  const row = rowFor(p.fiscal_hp, B);
-  const D = await statementData(agentId, ym);
+// Relevé mensuel imprimable : mêmes données que le PDF.
+async function printStatement(vehId, ym) {
+  const D = await statementData(vehId, ym);
   const sheet = document.createElement('div');
   sheet.id = 'print-sheet';
   sheet.innerHTML = `
@@ -1075,38 +1167,35 @@ async function printStatement(agentId, ym) {
       <div><div class="ps-name">${esc(brandName())}</div><div class="ps-sub">${esc(brandSub())}</div>${office() ? `<div class="ps-sub">${esc(office().label)}</div>` : ''}</div>
     </header>
     <h1>Relevé des indemnités kilométriques</h1>
-    <p class="ps-month">${monthLabel(ym)}</p>
+    <p class="ps-month">${D.month}</p>
     <table class="ps-info">
-      <tr><th>Agent</th><td>${esc(p.full_name)}</td><th>Véhicule</th><td>${esc(p.vehicle || '—')}</td></tr>
-      <tr><th>E-mail</th><td>${esc(p.email || '')}</td><th>Puissance fiscale</th><td>${p.fiscal_hp} CV${p.electric ? ' · 100 % électrique' : ''}</td></tr>
+      <tr><th>${D.agentLabel}</th><td>${esc(D.agent.name)}</td><th>Véhicule</th><td>${esc(D.agent.vehicle)}</td></tr>
+      <tr><th>E-mail</th><td>${esc(D.agent.email)}</td><th>Puissance fiscale</th><td>${esc(D.agent.power)}</td></tr>
     </table>
     <table class="ps-table">
-      <thead><tr><th>Date</th><th>Trajet</th><th>Adresses</th><th class="r">Visites</th><th class="r">Km prévus</th><th class="r">Km retenus</th></tr></thead>
+      <thead><tr>${D.columns.map((c, i) => `<th${i >= 3 ? ' class="r"' : ''}>${esc(c)}</th>`).join('')}</tr></thead>
       <tbody>${D.rows.map((r) => `<tr>
-        <td>${esc(r[0])}</td><td>${esc(r[1])}</td>
+        <td>${esc(r[0])}</td><td>${r[1].split('\n').map(esc).join('<br>')}</td>
         <td class="ps-addr">${r[2].split('\n').map(esc).join('<br>')}</td>
         <td class="r">${esc(r[3])}</td><td class="r">${esc(r[4])}</td><td class="r"><b>${esc(r[5])}</b></td></tr>`).join('') || '<tr><td colspan="6" class="center">Aucune tournée terminée ce mois-ci.</td></tr>'}
       </tbody>
-      <tfoot><tr><td colspan="3">Total du mois · ${M.inMonth.length} tournée(s)</td><td class="r">${M.stops}</td><td></td><td class="r"><b>${num(M.km)} km</b></td></tr></tfoot>
+      <tfoot><tr><td colspan="3">${esc(D.totalLabel)}</td><td class="r">${esc(D.totalStops)}</td><td></td><td class="r"><b>${esc(D.totalKm)}</b></td></tr></tfoot>
     </table>
     <table class="ps-calc">
-      <tr><th>Kilomètres cumulés en ${year} avant ce mois</th><td class="r">${num(M.before)} km</td></tr>
-      <tr><th>Kilomètres du mois</th><td class="r">${num(M.km)} km</td></tr>
-      <tr><th>Barème appliqué (${esc(B.label)} ${esc(B.year)}, ${row.cv} CV${row.cv === 7 ? ' et +' : ''})</th><td class="r small">≤ 5 000 km : d × ${row.a1} · 5 001–20 000 km : d × ${row.a2} + ${row.b2} · &gt; 20 000 km : d × ${row.a3}${p.electric ? ` · +${Math.round((B.electric_bonus || 0) * 100)} % électrique` : ''}</td></tr>
-      <tr class="total"><th>Indemnité du mois${M.unvalidated ? ' (provisoire)' : ''}</th><td class="r">${fmtEur(M.amount)}</td></tr>
+      ${D.calc.map(([a, b]) => `<tr><th>${esc(a)}</th><td class="r small">${esc(b)}</td></tr>`).join('')}
+      <tr class="total"><th>${esc(D.amountLabel)}</th><td class="r">${esc(D.amount)}</td></tr>
     </table>
-    ${M.unvalidated ? `<p class="ps-note">${M.unvalidated} tournée(s) en attente de validation par l’étude : montant provisoire.</p>` : ''}
-    <p class="ps-note">Indemnité du mois = barème(cumul annuel en fin de mois) − barème(cumul annuel en début de mois).</p>
+    ${D.notes.map((n) => `<p class="ps-note">${esc(n)}</p>`).join('')}
     <div class="ps-sign">
-      <div><b>L’agent</b><span>Date et signature</span></div>
+      <div><b>${esc(D.signLabel)}</b><span>Date et signature</span></div>
       <div><b>Pour l’étude</b><span>Date, signature et cachet</span></div>
     </div>
-    <p class="ps-foot">Document généré le ${new Date().toLocaleDateString('fr-FR')} à ${fmtTime(new Date())}.</p>`;
+    <p class="ps-foot">${esc(D.generated)}</p>`;
   document.getElementById('print-sheet')?.remove();
   document.body.appendChild(sheet);
   document.body.classList.add('printing-sheet');
   const prevTitle = document.title;
-  document.title = `Releve-km-${p.full_name.replace(/\s+/g, '-')}-${ym}`;
+  document.title = D.fileName.replace(/\.pdf$/, '');
   const cleanup = () => { document.body.classList.remove('printing-sheet'); sheet.remove(); document.title = prevTitle; window.removeEventListener('afterprint', cleanup); };
   window.addEventListener('afterprint', cleanup);
   setTimeout(() => window.print(), 50);
@@ -1118,8 +1207,9 @@ async function viewAdmin(view) {
     <details class="card fold" open id="a-live"><summary><h2>Tournées en cours</h2></summary><div class="body"></div></details>
     <details class="card fold" open id="a-report"><summary><h2>Rapport mensuel des indemnités kilométriques</h2></summary><div class="body"></div></details>
     <details class="card fold" id="a-users"><summary><h2>Agents &amp; invitations</h2></summary><div class="body"></div></details>
+    <details class="card fold" id="a-vehicles"><summary><h2>Véhicules</h2></summary><div class="body"></div></details>
     <details class="card fold" id="a-settings"><summary><h2>Paramètres de l’étude &amp; barème</h2></summary><div class="body"></div></details>`;
-  await Promise.all([adminLive(), adminReport(), adminUsers(), adminSettings()]);
+  await Promise.all([adminLive(), adminReport(), adminUsers(), adminVehicles(), adminSettings()]);
   S.liveTimer = setInterval(() => adminLive().catch(() => {}), 30000);
 }
 
@@ -1153,14 +1243,11 @@ async function adminReport() {
   const year = ym.slice(0, 4);
   const tours = await api.listTours({ from: `${year}-01-01`, to: monthEnd(ym), status: 'done' });
   const B = bareme();
-  const rows = S.profiles.map((p) => {
-    const mine = tours.filter((t) => t.agent_id === p.id);
-    const inMonth = mine.filter((t) => t.tour_date.startsWith(ym));
-    const before = mine.filter((t) => t.tour_date < ym + '-01').reduce((s, t) => s + kmRetained(t), 0);
-    const km = inMonth.reduce((s, t) => s + kmRetained(t), 0);
-    const unvalidated = inMonth.filter((t) => t.validated_km == null).length;
-    return { p, inMonth, before, km, unvalidated, amount: monthAmount(before, km, p.fiscal_hp, B, p.electric) };
-  }).filter((r) => r.inMonth.length || r.p.active);
+  const vehicles = usedVehicles(tours);
+  for (const v of S.vehicles || []) if (v.active && !vehicles.some((x) => x.id === v.id)) vehicles.push(v);
+  const rows = vehicles.map((v) => ({ v, owner: profile(v.owner_id), ...ikMonth(tours, v, ym) }))
+    .filter((r) => r.inMonth.length || r.v.active)
+    .sort((a, b) => nameOf(a.v.owner_id).localeCompare(nameOf(b.v.owner_id)) || a.v.label.localeCompare(b.v.label));
   const tot = rows.reduce((a, r) => ({ km: a.km + r.km, amount: a.amount + r.amount, n: a.n + r.inMonth.length }), { km: 0, amount: 0, n: 0 });
   S.lastReport = { ym, rows };
 
@@ -1168,21 +1255,22 @@ async function adminReport() {
     <div class="row gap wrap end">
       <label>Mois<input type="month" id="r-month" value="${ym}"></label>
       <button class="btn" id="r-csv">Exporter CSV</button>
-      <button class="btn" id="r-pdf-all">Relevés PDF (tous les agents)</button>
+      <button class="btn" id="r-pdf-all">Relevés PDF (tous les véhicules)</button>
       <button class="btn" id="r-print">Imprimer le rapport</button>
     </div>
     <div class="print-area" id="r-print-area">
       <h3 class="print-only">${esc(brandName())} — Indemnités kilométriques — ${monthLabel(ym)}</h3>
       <div class="table-wrap"><table class="table">
-        <thead><tr><th>Agent</th><th>Véhicule</th><th class="r">Tournées</th><th class="r">Km du mois</th><th class="r">Cumul ${year} avant</th><th class="r">Indemnité</th></tr></thead>
+        <thead><tr><th>Bénéficiaire</th><th>Véhicule</th><th>Conducteur(s)</th><th class="r">Tournées</th><th class="r">Km du mois</th><th class="r">Cumul ${year} avant</th><th class="r">Indemnité</th></tr></thead>
         <tbody>${rows.map((r) => `
-          <tr><td>${esc(r.p.full_name)}${r.unvalidated ? `<br><small class="warn-txt">${r.unvalidated} tournée(s) non validée(s)</small>` : ''}</td>
-          <td>${esc(r.p.vehicle || '—')}<br><small class="muted">${r.p.fiscal_hp} CV${r.p.electric ? ' · élec. +' + Math.round((B.electric_bonus || 0) * 100) + ' %' : ''}</small></td>
-          <td class="r">${r.inMonth.length}</td><td class="r">${num(r.km)}</td><td class="r">${num(r.before, 0)}</td><td class="r"><b>${fmtEur(r.amount)}</b><br><span class="no-print"><button class="btn link sm" data-pdf="${r.p.id}">PDF</button> · <button class="btn link sm" data-statement="${r.p.id}">Imprimer</button></span></td></tr>`).join('')}
+          <tr><td>${esc(nameOf(r.v.owner_id))}${r.unvalidated ? `<br><small class="warn-txt">${r.unvalidated} tournée(s) non validée(s)</small>` : ''}</td>
+          <td>${esc(vehicleName(r.v))}<br><small class="muted">${r.v.fiscal_hp} CV${r.v.electric ? ' · élec. +' + Math.round((B.electric_bonus || 0) * 100) + ' %' : ''}</small></td>
+          <td>${esc(r.drivers.join(', ') || '—')}</td>
+          <td class="r">${r.inMonth.length}</td><td class="r">${num(r.km)}${r.adjust ? `<br><small class="muted">−${num(r.adjust)} domicile</small>` : ''}</td><td class="r">${num(r.before, 0)}</td><td class="r"><b>${fmtEur(r.amount)}</b><br><span class="no-print"><button class="btn link sm" data-pdf="${r.v.id}">PDF</button> · <button class="btn link sm" data-statement="${r.v.id}">Imprimer</button></span></td></tr>`).join('')}
         </tbody>
-        <tfoot><tr><td colspan="2">Total</td><td class="r">${tot.n}</td><td class="r">${num(tot.km)}</td><td></td><td class="r"><b>${fmtEur(tot.amount)}</b></td></tr></tfoot>
+        <tfoot><tr><td colspan="3">Total</td><td class="r">${tot.n}</td><td class="r">${num(tot.km)}</td><td></td><td class="r"><b>${fmtEur(tot.amount)}</b></td></tr></tfoot>
       </table></div>
-      <p class="muted small">Calcul : ${esc(B.label)} ${esc(B.year)}, appliqué au cumul annuel de chaque agent (indemnité du mois = barème(cumul fin de mois) − barème(cumul début de mois)). Km retenus = km validés, à défaut km GPS, à défaut km prévus.</p>
+      <p class="muted small">Indemnités dues au propriétaire du véhicule, calculées par véhicule sur son cumul annuel (${esc(B.label)} ${esc(B.year)} ; indemnité du mois = barème(cumul fin de mois) − barème(cumul début de mois)). Km retenus = km validés, à défaut km GPS, à défaut km prévus ; règle domicile-travail : ${esc(ruleText())}.</p>
     </div>`;
   $('#r-month').addEventListener('change', (e) => { S.reportMonth = e.target.value || monthISO(); guard(adminReport); });
   $$('[data-statement]', el).forEach((b) => b.addEventListener('click', () => guard(() => printStatement(b.dataset.statement, ym), b)));
@@ -1197,12 +1285,12 @@ function exportCsv(ym, rows, tours) {
   const n = (v) => String((+v || 0).toFixed(2)).replace('.', ',');
   const lines = [
     ['Synthèse', monthLabel(ym)].map(q).join(';'),
-    ['Agent', 'E-mail', 'Véhicule', 'CV', 'Électrique', 'Tournées', 'Km du mois', 'Cumul avant', 'Indemnité (€)'].map(q).join(';'),
-    ...rows.map((r) => [q(r.p.full_name), q(r.p.email), q(r.p.vehicle), r.p.fiscal_hp, r.p.electric ? 'oui' : 'non', r.inMonth.length, n(r.km), n(r.before), n(r.amount)].join(';')),
+    ['Bénéficiaire', 'E-mail', 'Véhicule', 'CV', 'Électrique', 'Conducteur(s)', 'Tournées', 'Km du mois', 'Dont ajustement domicile', 'Cumul avant', 'Indemnité (€)'].map(q).join(';'),
+    ...rows.map((r) => [q(nameOf(r.v.owner_id)), q(r.owner?.email), q(vehicleName(r.v)), r.v.fiscal_hp, r.v.electric ? 'oui' : 'non', q(r.drivers.join(', ')), r.inMonth.length, n(r.km), n(r.adjust), n(r.before), n(r.amount)].join(';')),
     '',
     ['Détail des tournées'].map(q).join(';'),
-    ['Date', 'Agent', 'Adresses traitées', 'Km prévus', 'Km GPS', 'Km validés', 'Km retenus', 'Source', 'Commentaire'].map(q).join(';'),
-    ...tours.sort((a, b) => a.tour_date.localeCompare(b.tour_date)).map((t) => [t.tour_date, q(nameOf(t.agent_id)), `${t.stops_done}/${t.stops_count}`, n(t.planned_km), n(t.tracked_km), t.validated_km == null ? '' : n(t.validated_km), n(kmRetained(t)), kmSource(t), q(t.validation_note)].join(';')),
+    ['Date', 'Conducteur', 'Accompagnant(s)', 'Véhicule', 'Bénéficiaire IK', 'Adresses traitées', 'Km prévus', 'Km GPS', 'Km validés', 'Km retenus', 'Ajustement domicile', 'Km IK', 'Source', 'Commentaire'].map(q).join(';'),
+    ...tours.sort((a, b) => a.tour_date.localeCompare(b.tour_date)).map((t) => [t.tour_date, q(nameOf(t.agent_id)), q(crewNames(t)), q(vehicleName(vehicleOf(t))), q(nameOf(vehicleOf(t)?.owner_id)), `${t.stops_done}/${t.stops_count}`, n(t.planned_km), n(t.tracked_km), t.validated_km == null ? '' : n(t.validated_km), n(kmRetained(t)), n(homeAdjust(t)), n(kmIk(t)), kmSource(t), q(t.validation_note)].join(';')),
   ];
   const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
@@ -1217,11 +1305,11 @@ async function adminUsers() {
   S.profiles = await api.listProfiles();
   el.innerHTML = `
     <div class="table-wrap"><table class="table">
-      <thead><tr><th>Nom</th><th>Rôle</th><th>Véhicule</th><th>Statut</th><th></th></tr></thead>
+      <thead><tr><th>Nom</th><th>Rôle</th><th>Véhicule habituel</th><th>Statut</th><th></th></tr></thead>
       <tbody>${S.profiles.map((p) => `
         <tr class="${p.active ? '' : 'inactive'}"><td>${esc(p.full_name)}<br><small class="muted">${esc(p.email)}</small></td>
         <td>${p.role === 'admin' ? 'Admin' : 'Agent'}</td>
-        <td>${esc(p.vehicle || '—')}<br><small class="muted">${p.fiscal_hp} CV${p.electric ? ' · élec.' : ''}</small></td>
+        <td>${esc(vehicleName(defaultVehicle(p)))}<br><small class="muted">${esc(vehiclePower(defaultVehicle(p)))}</small></td>
         <td>${!p.active ? 'Désactivé' : p.status === 'invited' ? 'Invité' : 'Actif'}</td>
         <td class="row gap wrap"><button class="btn sm" data-edit="${p.id}">Modifier</button>${p.status === 'invited' && p.active && api.mode !== 'demo' ? `<button class="btn sm ghost" data-resend="${esc(p.email)}" data-name="${esc(p.full_name)}">Renvoyer</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>
@@ -1232,10 +1320,8 @@ async function adminUsers() {
       <div class="grid2">
         <label>Nom complet<input name="full_name" required></label>
         <label>E-mail<input type="email" name="email" required></label>
-        <label>Véhicule<input name="vehicle" placeholder="ex. Renault Clio"></label>
-        <label>Puissance fiscale (CV)<input type="number" name="fiscal_hp" min="1" max="20" value="5" required></label>
         <label>Rôle<select name="role"><option value="agent">Agent</option><option value="admin">Administrateur</option></select></label>
-        <label class="check pad"><input type="checkbox" name="electric"> Véhicule 100 % électrique</label>
+        <label>Véhicule habituel<select name="vehicle_id"><option value="">— à choisir plus tard —</option>${(S.vehicles || []).filter((v) => v.active).map((v) => `<option value="${v.id}">${esc(vehicleName(v))} · ${esc(nameOf(v.owner_id))}</option>`).join('')}</select></label>
       </div>
       <button class="btn primary">Envoyer l’invitation</button>
     </form>`;
@@ -1249,10 +1335,8 @@ async function adminUsers() {
     e.preventDefault();
     const f = new FormData(e.target);
     guard(async () => {
-      const r = await api.invite({
-        full_name: f.get('full_name').trim(), email: f.get('email').trim(), vehicle: f.get('vehicle').trim(),
-        fiscal_hp: +f.get('fiscal_hp'), role: f.get('role'), electric: !!f.get('electric'),
-      });
+      const r = await api.invite({ full_name: f.get('full_name').trim(), email: f.get('email').trim(), role: f.get('role') });
+      if (r?.id && f.get('vehicle_id')) await api.updateProfile(r.id, { default_vehicle_id: f.get('vehicle_id') });
       if (r?.link) showInviteLink(f.get('email').trim(), f.get('full_name').trim(), r.link);
       else toast(r?.demo ? 'Agent ajouté (démo : pas d’e-mail envoyé)' : `Invitation envoyée à ${f.get('email')}`, 'ok');
       await adminUsers();
@@ -1291,10 +1375,8 @@ async function editUser(id) {
     <form id="edit-user" class="stack">
       <label>Nom complet<input name="full_name" value="${esc(p.full_name)}" required></label>
       <div class="grid2">
-        <label>Véhicule<input name="vehicle" value="${esc(p.vehicle || '')}"></label>
-        <label>Puissance fiscale (CV)<input type="number" name="fiscal_hp" min="1" max="20" value="${p.fiscal_hp}" required></label>
+        <label>Véhicule habituel<select name="vehicle_id"><option value="">—</option>${(S.vehicles || []).filter((v) => v.active || v.id === p.default_vehicle_id).map((v) => `<option value="${v.id}" ${v.id === p.default_vehicle_id ? 'selected' : ''}>${esc(vehicleName(v))} · ${esc(nameOf(v.owner_id))}</option>`).join('')}</select></label>
         <label>Rôle<select name="role" ${self ? 'disabled' : ''}><option value="agent" ${p.role === 'agent' ? 'selected' : ''}>Agent</option><option value="admin" ${p.role === 'admin' ? 'selected' : ''}>Administrateur</option></select></label>
-        <label class="check pad"><input type="checkbox" name="electric" ${p.electric ? 'checked' : ''}> Véhicule 100 % électrique</label>
       </div>
       <label>Domicile <small class="muted">(point de départ possible des tournées ; visible uniquement par l’agent et l’administration)</small>
         <div class="search">
@@ -1322,7 +1404,7 @@ async function editUser(id) {
   $('#edit-user', md).addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const patch = { full_name: f.get('full_name').trim(), vehicle: f.get('vehicle').trim(), fiscal_hp: +f.get('fiscal_hp'), electric: !!f.get('electric') };
+    const patch = { full_name: f.get('full_name').trim(), default_vehicle_id: f.get('vehicle_id') || null };
     if (!self) { patch.role = f.get('role'); patch.active = !!f.get('active'); }
     if (homeChanged && hIn.value.trim() && !home) return toast('Choisissez le domicile dans la liste proposée.', 'error');
     guard(async () => {
@@ -1331,6 +1413,54 @@ async function editUser(id) {
       if (S.planner.homeFor === id) S.planner.homeFor = null;
       if (self) Object.assign(S.me, patch);
       md.close(); toast('Profil mis à jour', 'ok'); await adminUsers(); await adminReport();
+    }, e.submitter);
+  });
+}
+
+async function adminVehicles() {
+  const el = $('#a-vehicles .body');
+  S.vehicles = await api.listVehicles();
+  el.innerHTML = `
+    <p class="muted small">Les indemnités kilométriques sont calculées par véhicule et versées à son <b>propriétaire</b>, quel que soit le conducteur.</p>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Véhicule</th><th>Propriétaire (bénéficiaire IK)</th><th>Puissance</th><th>Énergie</th><th class="r">Conso.</th><th>Statut</th><th></th></tr></thead>
+      <tbody>${S.vehicles.map((v) => `<tr class="${v.active ? '' : 'inactive'}">
+        <td>${esc(v.label)}${v.plate ? `<br><small class="muted">${esc(v.plate)}</small>` : ''}</td>
+        <td>${esc(nameOf(v.owner_id))}</td><td>${v.fiscal_hp} CV</td><td>${ENERGY[v.energy] || v.energy}</td>
+        <td class="r">${v.consumption != null ? `${num(v.consumption)} ${v.energy === 'electrique' ? 'kWh' : 'L'}/100` : '—'}</td>
+        <td>${v.active ? 'Actif' : 'Retiré'}</td>
+        <td><button class="btn sm" data-veh="${v.id}">Modifier</button></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Aucun véhicule.</td></tr>'}
+      </tbody></table></div>
+    <button class="btn primary mt" id="v-add">Ajouter un véhicule</button>`;
+  $$('[data-veh]', el).forEach((b) => b.addEventListener('click', () => vehicleForm(S.vehicles.find((v) => v.id === b.dataset.veh))));
+  $('#v-add').addEventListener('click', () => vehicleForm(null));
+}
+
+function vehicleForm(v) {
+  const x = v || { label: '', plate: '', owner_id: S.me.id, fiscal_hp: 5, energy: 'essence', consumption: null, active: true };
+  const md = modal(`
+    <h2>${v ? 'Modifier le véhicule' : 'Nouveau véhicule'}</h2>
+    <form id="veh-form" class="stack">
+      <div class="grid2">
+        <label>Modèle<input name="label" value="${esc(x.label)}" placeholder="ex. Suzuki Swift" required></label>
+        <label>Immatriculation<input name="plate" value="${esc(x.plate || '')}" placeholder="facultatif"></label>
+        <label>Propriétaire (bénéficiaire des IK)<select name="owner_id">${S.profiles.map((p) => `<option value="${p.id}" ${p.id === x.owner_id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select></label>
+        <label>Puissance fiscale (CV)<input type="number" name="fiscal_hp" min="1" max="20" value="${x.fiscal_hp}" required></label>
+        <label>Énergie<select name="energy">${Object.entries(ENERGY).map(([k, l]) => `<option value="${k}" ${k === x.energy ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label>Consommation moyenne <small class="muted">(L ou kWh / 100 km, facultatif)</small><input type="number" step="0.1" min="0" name="consumption" value="${x.consumption ?? ''}"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="active" ${x.active ? 'checked' : ''}> Véhicule en service</label>
+      <p class="muted small">Un véhicule retiré n’est plus proposé dans le planificateur ; son historique et ses indemnités sont conservés.</p>
+      <button class="btn primary">Enregistrer</button>
+    </form>`);
+  $('#veh-form', md).addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const row = { id: v?.id, label: f.get('label').trim(), plate: f.get('plate').trim(), owner_id: f.get('owner_id'), fiscal_hp: +f.get('fiscal_hp'), energy: f.get('energy'), consumption: f.get('consumption') === '' ? null : +f.get('consumption'), active: !!f.get('active') };
+    guard(async () => {
+      await api.saveVehicle(row);
+      md.close(); toast('Véhicule enregistré', 'ok');
+      await adminVehicles(); await adminUsers(); await adminReport();
     }, e.submitter);
   });
 }
@@ -1355,6 +1485,16 @@ async function adminSettings() {
     </div>
     <p class="muted small" id="s-office-ok">${off ? `Coordonnées : ${off.lat.toFixed(5)}, ${off.lon.toFixed(5)}` : 'Non renseignée'}</p>
 
+    <h3 class="mt">Règle IK : trajets domicile-travail</h3>
+    <form id="s-ik" class="stack">
+      <p class="muted small">S’applique aux tournées qui partent du domicile du conducteur ou y reviennent (trajet domicile ↔ 1re / dernière adresse). À faire valider par l’expert-comptable de l’étude.</p>
+      <label class="check"><input type="radio" name="home_work" value="pro" ${ikRules().home_work === 'pro' ? 'checked' : ''}> Compter tous les kilomètres de la tournée</label>
+      <label class="check"><input type="radio" name="home_work" value="cap" ${ikRules().home_work === 'cap' ? 'checked' : ''}> Plafonner chaque trajet depuis / vers le domicile à
+        <input type="number" name="cap_km" min="0" step="1" value="${ikRules().cap_km}" class="inline-num"> km</label>
+      <label class="check"><input type="radio" name="home_work" value="exclude" ${ikRules().home_work === 'exclude' ? 'checked' : ''}> Exclure les trajets depuis / vers le domicile</label>
+      <div><button class="btn primary">Enregistrer la règle</button></div>
+    </form>
+
     <h3 class="mt">Barème kilométrique</h3>
     <form id="bareme">
       <div class="grid2">
@@ -1373,6 +1513,15 @@ async function adminSettings() {
       <p class="muted small">Vérifiez chaque année le barème publié par l’administration fiscale (BOFiP) et mettez-le à jour ici.</p>
       <div class="row gap"><button class="btn primary">Enregistrer le barème</button><button type="button" class="btn ghost" id="b-reset">Rétablir le barème par défaut</button></div>
     </form>`;
+
+  $('#s-ik').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    guard(async () => {
+      S.settings = await api.saveSettings({ ik_rules: { home_work: f.get('home_work'), cap_km: Math.max(0, +f.get('cap_km') || 40) } });
+      toast('Règle enregistrée', 'ok'); await adminReport();
+    }, e.submitter);
+  });
 
   $('#s-identity').addEventListener('submit', (e) => {
     e.preventDefault();
