@@ -30,6 +30,15 @@ export function createSupabaseBackend(cfg) {
     // ----- Utilisateurs -----
     async listProfiles() { return ok(await sb.from('profiles').select('*').order('full_name')); },
     async updateProfile(id, patch) { return ok(await sb.from('profiles').update(patch).eq('id', id).select().single()); },
+    async deleteAgent(id) {
+      const { data, error } = await sb.functions.invoke('delete-agent', { body: { id } });
+      if (error) {
+        let msg = error.message;
+        try { msg = (await error.context.json()).error || msg; } catch {}
+        throw new Error(msg);
+      }
+      return data;
+    },
     async invite(payload) {
       const { data, error } = await sb.functions.invoke('invite-agent', { body: { ...payload, redirect_to: appUrl() } });
       if (error) {

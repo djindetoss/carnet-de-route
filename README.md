@@ -33,6 +33,7 @@ npm i -g supabase          # ou: brew install supabase/tap/supabase
 supabase login
 supabase link --project-ref <ref-du-projet>
 supabase functions deploy invite-agent
+supabase functions deploy delete-agent
 ```
 
 ### 3. Configuration de l’application

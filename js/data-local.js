@@ -93,6 +93,19 @@ export function createLocalBackend() {
     async setPassword() {},
 
     // ----- Utilisateurs -----
+    async deleteAgent(id) {
+      if (id === db.currentUserId) throw new Error('Vous ne pouvez pas supprimer votre propre compte.');
+      const p = db.profiles.find((x) => x.id === id);
+      if (!p || p.status === 'deleted') throw new Error('Compte introuvable');
+      if (p.role === 'admin' && p.active && !db.profiles.some((x) => x.id !== id && x.role === 'admin' && x.active)) throw new Error('Il faut garder au moins un administrateur actif.');
+      db.tours = db.tours.filter((t) => !(t.agent_id === id && t.status === 'planned'));
+      const used = db.tours.some((t) => [t.agent_id, t.created_by, t.validated_by].includes(id) || (t.crew || []).includes(id)) || db.vehicles.some((v) => v.owner_id === id);
+      delete db.homes?.[id];
+      if (used) Object.assign(p, { active: false, status: 'deleted', email: null, default_vehicle_id: null });
+      else db.profiles = db.profiles.filter((x) => x.id !== id);
+      save();
+      return { ok: true, mode: used ? 'archived' : 'deleted' };
+    },
     async listProfiles() { return clone(db.profiles).sort((a, b) => a.full_name.localeCompare(b.full_name)); },
     async updateProfile(id, patch) {
       const p = db.profiles.find((x) => x.id === id);

@@ -297,3 +297,7 @@ fieldset.crew legend { font-size: .85rem; color: var(--muted); padding: 0 .3rem;
 .inline-num { width: 4.5rem; display: inline-block; padding: .2rem .4rem; margin: 0 .3rem; }
 .tile small { font-size: .75rem; }
 .badge.admin { background: #fdf0ea; color: var(--accent, #c2410c); }
+.danger-zone { margin-top: 1.2rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+.danger-zone h3 { color: var(--err); font-size: 1rem; margin: 0 0 .3rem; }
+.btn.danger:not(.icon) { border-color: var(--err); }
+#del-go:not([disabled]) { background: var(--err); color: #fff; }

@@ -1367,13 +1367,14 @@ async function adminUsers() {
       <span class="muted">Pour en ajouter un : invitez la personne avec le rôle « Administrateur », ou ouvrez « Modifier » sur un agent existant.</span></p>
     <div class="table-wrap"><table class="table">
       <thead><tr><th>Nom</th><th>Rôle</th><th>Véhicule habituel</th><th>Statut</th><th></th></tr></thead>
-      <tbody>${S.profiles.map((p) => `
+      <tbody>${S.profiles.filter((p) => p.status !== 'deleted').map((p) => `
         <tr class="${p.active ? '' : 'inactive'}"><td>${esc(p.full_name)}<br><small class="muted">${esc(p.email)}</small></td>
         <td>${p.role === 'admin' ? '<span class="badge admin">Administrateur</span>' : 'Agent'}</td>
         <td>${esc(vehicleName(defaultVehicle(p)))}<br><small class="muted">${esc(vehiclePower(defaultVehicle(p)))}</small></td>
         <td>${!p.active ? 'Désactivé' : p.status === 'invited' ? 'Invité' : 'Actif'}</td>
         <td class="row gap wrap"><button class="btn sm" data-edit="${p.id}">Modifier</button>${p.status === 'invited' && p.active && api.mode !== 'demo' ? `<button class="btn sm ghost" data-resend="${esc(p.email)}" data-name="${esc(p.full_name)}">Renvoyer</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>
+    ${S.profiles.some((p) => p.status === 'deleted') ? `<p class="muted small">${S.profiles.filter((p) => p.status === 'deleted').length} compte(s) supprimé(s) : leur nom reste uniquement sur l’historique des tournées et des relevés.</p>` : ''}
 
     <form id="invite" class="invite">
       <h3>Inviter une personne</h3>
@@ -1451,7 +1452,13 @@ async function editUser(id) {
       <label class="check"><input type="checkbox" name="active" ${p.active ? 'checked' : ''} ${self ? 'disabled' : ''}> Compte actif</label>
       ${self ? '<p class="muted small">Vous ne pouvez pas modifier votre propre rôle ni désactiver votre compte : demandez-le à un autre administrateur.</p>' : ''}
       <button class="btn primary">Enregistrer</button>
-    </form>`);
+    </form>
+    ${self ? '' : `<div class="danger-zone">
+      <h3>Supprimer le compte</h3>
+      <p class="muted small">Pour bloquer temporairement l’accès, décochez plutôt « Compte actif » : tout reste réversible.</p>
+      <button class="btn danger" id="u-delete">Supprimer ${esc(p.full_name)}…</button>
+    </div>`}`);
+  $('#u-delete', md)?.addEventListener('click', () => { md.close(); confirmDeleteUser(p); });
   const hIn = $('#u-home', md), hSug = $('#u-home-sug', md);
   let hRes = [], homeChanged = false;
   hIn.addEventListener('input', debounce(async () => {
@@ -1484,6 +1491,40 @@ async function editUser(id) {
   });
 }
 
+// Suppression d'un compte : définitive. Avec un historique, seul le nom est conservé (relevés d'IK déjà établis).
+async function confirmDeleteUser(p) {
+  const tours = await api.listTours({});
+  const used = tours.filter((t) => t.status !== 'planned' && (t.agent_id === p.id || (t.crew || []).includes(p.id) || t.created_by === p.id || t.validated_by === p.id));
+  const planned = tours.filter((t) => t.status === 'planned' && t.agent_id === p.id);
+  const owned = (S.vehicles || []).filter((v) => v.owner_id === p.id);
+  const keep = used.length || owned.length;
+  const md = modal(`
+    <h2>Supprimer ${esc(p.full_name)} ?</h2>
+    <p><b>Cette action est définitive.</b> La personne ne pourra plus se connecter et son adresse e-mail sera libérée.</p>
+    <ul class="small">
+      <li>Domicile enregistré : effacé.</li>
+      ${planned.length ? `<li>${planned.length} tournée(s) planifiée(s) non commencée(s) : supprimée(s).</li>` : ''}
+      ${keep ? `<li><b>Historique conservé</b> : ${used.length} tournée(s) réalisée(s)${owned.length ? ` et ${owned.length} véhicule(s) à son nom` : ''}. Seul son <b>nom</b> y reste visible, pour que les relevés d’indemnités déjà établis restent justifiables (pièces comptables).</li>`
+        : '<li>Aucun historique : le compte est entièrement effacé.</li>'}
+    </ul>
+    ${owned.length ? '<p class="note small">Pensez à retirer ou réattribuer ses véhicules dans Administration → Véhicules s’ils ne servent plus.</p>' : ''}
+    <label>Pour confirmer, tapez <b>SUPPRIMER</b><input id="del-confirm" autocomplete="off"></label>
+    <div class="row gap mt">
+      <button class="btn danger" id="del-go" disabled>Supprimer définitivement</button>
+      <button class="btn" id="del-cancel">Annuler</button>
+    </div>`);
+  const input = $('#del-confirm', md), go = $('#del-go', md);
+  input.addEventListener('input', () => { go.disabled = input.value.trim().toUpperCase() !== 'SUPPRIMER'; });
+  $('#del-cancel', md).addEventListener('click', () => md.close());
+  go.addEventListener('click', () => guard(async () => {
+    const r = await api.deleteAgent(p.id);
+    md.close();
+    toast(r?.mode === 'archived' ? `${p.full_name} supprimé·e ; son nom reste sur l’historique.` : `${p.full_name} supprimé·e.`, 'ok');
+    S.vehicles = await api.listVehicles();
+    await adminUsers(); await adminReport(); await adminVehicles();
+  }, go));
+}
+
 async function adminVehicles() {
   const el = $('#a-vehicles .body');
   S.vehicles = await api.listVehicles();
@@ -1510,7 +1551,7 @@ function vehicleForm(v) {
       <div class="grid2">
         <label>Modèle<input name="label" value="${esc(x.label)}" placeholder="ex. Suzuki Swift" required></label>
         <label>Immatriculation<input name="plate" value="${esc(x.plate || '')}" placeholder="facultatif"></label>
-        <label>Propriétaire (bénéficiaire des IK)<select name="owner_id">${S.profiles.map((p) => `<option value="${p.id}" ${p.id === x.owner_id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select></label>
+        <label>Propriétaire (bénéficiaire des IK)<select name="owner_id">${S.profiles.filter((p) => p.status !== 'deleted' || p.id === x.owner_id).map((p) => `<option value="${p.id}" ${p.id === x.owner_id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select></label>
         <label>Puissance fiscale (CV)<input type="number" name="fiscal_hp" min="1" max="20" value="${x.fiscal_hp}" required></label>
         <label>Énergie<select name="energy">${Object.entries(ENERGY).map(([k, l]) => `<option value="${k}" ${k === x.energy ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       </div>
