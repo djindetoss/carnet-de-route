@@ -79,3 +79,7 @@ supabase/migrations/        tables, droits (RLS), triggers
 supabase/functions/invite-agent  invitation des agents (Edge Function)
 sw.js, manifest.webmanifest  installation sur téléphone
 ```
+
+## Sauvegardes
+
+Sauvegarde chiffrée chaque nuit dans un dépôt privé séparé (instructions de restauration dans son README). La clé privée de déchiffrement n’est jamais sur GitHub.
