@@ -605,7 +605,8 @@ async function viewPlanner(view) {
   const dv = defaultVehicle(profile(P.agentId));
   if (dv?.legacy && !vehChoices.some((v) => v.id === dv.id)) vehChoices.push(dv);
   if (!vehChoices.some((v) => v.id === P.vehicleId)) P.vehicleId = dv?.id || vehChoices[0]?.id || null;
-  P.crew = P.crew.filter((id) => id !== P.agentId);
+  P.crew = [];
+  const ownsVehicle = (S.vehicles || []).some((v) => v.owner_id === P.agentId && v.active);
   view.innerHTML = `
     <section class="card">
       <h2>Adresses à visiter</h2>
@@ -623,9 +624,10 @@ async function viewPlanner(view) {
         </label>
       </div>
       <div class="vehicle muted small" id="p-vehicle"></div>
-      ${agents.length > 1 ? `<fieldset class="crew"><legend>Accompagné de</legend>
-        ${agents.filter((a) => a.id !== P.agentId).map((a) => `<label class="check"><input type="checkbox" data-crew="${a.id}" ${P.crew.includes(a.id) ? 'checked' : ''}> ${esc(a.full_name)}</label>`).join('')}
-      </fieldset>` : ''}
+      <div class="row gap wrap veh-actions">
+        <button type="button" class="btn sm" id="p-veh-edit" hidden>Modifier ce véhicule</button>
+        <button type="button" class="btn sm" id="p-veh-add">${ownsVehicle ? '+ Ajouter un véhicule' : '+ Encoder mon véhicule'}</button>
+      </div>
 
       <label class="mt">Ajouter une adresse</label>
       <div class="search">
@@ -699,7 +701,8 @@ async function viewPlanner(view) {
     : total < 2 || !P.visits.length ? 'Ajoutez au moins une adresse à visiter.' : `${P.visits.length} adresse(s) à visiter.`;
   const showVehicle = () => {
     const v = vehicleById(P.vehicleId);
-    $('#p-vehicle').textContent = v ? `${vehiclePower(v)} · indemnités kilométriques versées à ${nameOf(v.owner_id)}` : 'Aucun véhicule : ajoutez-en un dans Administration → Véhicules.';
+    $('#p-vehicle').textContent = v ? `${vehiclePower(v)} · indemnités kilométriques versées à ${nameOf(v.owner_id)}` : 'Aucun véhicule : encodez le vôtre ci-dessous.';
+    $('#p-veh-edit').hidden = !(v && !v.legacy && canEditVehicle(v));
   };
   showVehicle();
 
@@ -707,7 +710,10 @@ async function viewPlanner(view) {
   $('#p-date').addEventListener('change', (e) => { P.date = e.target.value; });
   $('#p-agent').addEventListener('change', (e) => { P.agentId = e.target.value; P.vehicleId = defaultVehicle(profile(P.agentId))?.id || null; invalidate(); go('planifier'); });
   $('#p-veh')?.addEventListener('change', (e) => { P.vehicleId = e.target.value; showVehicle(); });
-  $$('[data-crew]', view).forEach((c) => c.addEventListener('change', () => { P.crew = $$('[data-crew]', view).filter((x) => x.checked).map((x) => x.dataset.crew); }));
+  // Après ajout / modification : on garde ce véhicule pour la tournée en cours.
+  const afterVehicle = (saved) => { P.vehicleId = saved.id; go('planifier'); };
+  $('#p-veh-edit').addEventListener('click', () => vehicleForm(vehicleById(P.vehicleId), { onSaved: afterVehicle }));
+  $('#p-veh-add').addEventListener('click', () => vehicleForm(null, { onSaved: afterVehicle, owner: P.agentId }));
 
   // Autocomplétion
   const input = $('#p-search'), sug = $('#p-suggest');
@@ -1543,18 +1549,24 @@ async function adminVehicles() {
   $('#v-add').addEventListener('click', () => vehicleForm(null));
 }
 
-function vehicleForm(v) {
-  const x = v || { label: '', plate: '', owner_id: S.me.id, fiscal_hp: 5, energy: 'essence', active: true };
+// Un agent peut encoder et modifier SES véhicules ; l'administration, tous.
+const canEditVehicle = (v) => isAdmin() || v.owner_id === S.me.id;
+
+function vehicleForm(v, { onSaved, owner } = {}) {
+  const x = v || { label: '', plate: '', owner_id: isAdmin() ? owner || S.me.id : S.me.id, fiscal_hp: 5, energy: 'essence', active: true };
+  const ownerP = profile(x.owner_id);
+  const isDefault = ownerP?.default_vehicle_id === v?.id;
   const md = modal(`
     <h2>${v ? 'Modifier le véhicule' : 'Nouveau véhicule'}</h2>
     <form id="veh-form" class="stack">
       <div class="grid2">
         <label>Modèle<input name="label" value="${esc(x.label)}" placeholder="ex. Suzuki Swift" required></label>
         <label>Immatriculation<input name="plate" value="${esc(x.plate || '')}" placeholder="facultatif"></label>
-        <label>Propriétaire (bénéficiaire des IK)<select name="owner_id">${S.profiles.filter((p) => p.status !== 'deleted' || p.id === x.owner_id).map((p) => `<option value="${p.id}" ${p.id === x.owner_id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select></label>
-        <label>Puissance fiscale (CV)<input type="number" name="fiscal_hp" min="1" max="20" value="${x.fiscal_hp}" required></label>
+        ${!isAdmin() ? `<label>Propriétaire (bénéficiaire des IK)<input value="${esc(nameOf(x.owner_id))}" disabled></label>` : `<label>Propriétaire (bénéficiaire des IK)<select name="owner_id">${S.profiles.filter((p) => p.status !== 'deleted' || p.id === x.owner_id).map((p) => `<option value="${p.id}" ${p.id === x.owner_id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select></label>`}
+        <label>Puissance fiscale (CV) <small class="muted">(carte grise, case P.6)</small><input type="number" name="fiscal_hp" min="1" max="20" value="${x.fiscal_hp}" required></label>
         <label>Énergie<select name="energy">${Object.entries(ENERGY).map(([k, l]) => `<option value="${k}" ${k === x.energy ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       </div>
+      <label class="check"><input type="checkbox" name="is_default" ${!v || isDefault ? 'checked' : ''}> Véhicule habituel de son propriétaire (proposé par défaut au planificateur)</label>
       <label class="check"><input type="checkbox" name="active" ${x.active ? 'checked' : ''}> Véhicule en service</label>
       <p class="muted small">Un véhicule retiré n’est plus proposé dans le planificateur ; son historique et ses indemnités sont conservés.</p>
       <button class="btn primary">Enregistrer</button>
@@ -1562,11 +1574,17 @@ function vehicleForm(v) {
   $('#veh-form', md).addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const row = { id: v?.id, label: f.get('label').trim(), plate: f.get('plate').trim(), owner_id: f.get('owner_id'), fiscal_hp: +f.get('fiscal_hp'), energy: f.get('energy'), active: !!f.get('active') };
+    const row = { id: v?.id, label: f.get('label').trim(), plate: f.get('plate').trim(), owner_id: isAdmin() ? f.get('owner_id') : x.owner_id, fiscal_hp: +f.get('fiscal_hp'), energy: f.get('energy'), active: !!f.get('active') };
     guard(async () => {
-      await api.saveVehicle(row);
+      const saved = await api.saveVehicle(row);
+      const ownerId = saved.owner_id;
+      if (f.get('is_default') && profile(ownerId)?.default_vehicle_id !== saved.id) await api.updateProfile(ownerId, { default_vehicle_id: saved.id });
+      S.vehicles = await api.listVehicles();
+      S.profiles = await api.listProfiles();
+      if (ownerId === S.me.id) S.me.default_vehicle_id = profile(ownerId)?.default_vehicle_id;
       md.close(); toast('Véhicule enregistré', 'ok');
-      await adminVehicles(); await adminUsers(); await adminReport();
+      if (onSaved) onSaved(saved);
+      else { await adminVehicles(); await adminUsers(); await adminReport(); }
     }, e.submitter);
   });
 }

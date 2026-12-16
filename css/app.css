@@ -301,3 +301,4 @@ fieldset.crew legend { font-size: .85rem; color: var(--muted); padding: 0 .3rem;
 .danger-zone h3 { color: var(--err); font-size: 1rem; margin: 0 0 .3rem; }
 .btn.danger:not(.icon) { border-color: var(--err); }
 #del-go:not([disabled]) { background: var(--err); color: #fff; }
+.veh-actions { margin-top: .4rem; }
