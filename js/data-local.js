@@ -1,7 +1,7 @@
 // Backend de démonstration : tout est stocké dans le localStorage du navigateur.
 import { DEFAULT_BAREME } from './bareme.js';
 
-const KEY = 'carnet-demo-v5';
+const KEY = 'carnet-demo-v6';
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
 const iso = (d) => d.toLocaleDateString('sv-SE');
 
@@ -58,8 +58,8 @@ function seed() {
       id: 1,
       office_name: 'Maître Rokia ADJAGBA',
       office_title: 'Commissaire de Justice',
-      office_label: '867 Avenue de la République 59700 Marcq-en-Barœul',
-      office_lat: 50.659625, office_lon: 3.092263,
+      office_label: '8 Place Lisfranc, Croisé Laroche, 59700 Marcq-en-Barœul',
+      office_lat: 50.665562, office_lon: 3.102755,
       bareme: DEFAULT_BAREME,
       ik_rules: { home_work: 'pro', cap_km: 40 },
     },
